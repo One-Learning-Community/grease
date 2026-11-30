@@ -6,6 +6,8 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-11-30
+
 ### Changed
 
 - **Laravel floors raised to `^12.73 || ^13.43`**, the releases carrying the component-attribute
@@ -23,7 +25,7 @@ All notable changes to `grease` are documented here. The format is based on
   merge uses the inherited escape predicate. Upstream's cases are now in the parity suite.
 - **Livewire parity test** pins `memo.route.uri`, which Livewire 4.4.9 added and which embeds
   the same random test-endpoint path as `memo.path`. Test-only; snapshot data was never affected.
-- **`HasGreasedCastProbes` now works on its own** ([#4](https://github.com/onelearningcommunity/grease/issues/4)).
+- **`HasGreasedCastProbes` now works on its own** ([#4](https://github.com/One-Learning-Community/grease/issues/4)).
   Without `HasGreasedAttributes` it read an undeclared `$greaseCastsDiverged`, raising an
   "Undefined property" warning on every probe (an `ErrorException` inside a Laravel app), and
   nothing set the flag, so a runtime `mergeCasts()`/`withCasts()` got the class's cached probe
@@ -631,7 +633,8 @@ dirty-check.
 - PHP 8.2+
 - Laravel 12 / 13
 
-[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/One-Learning-Community/grease/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/One-Learning-Community/grease/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/One-Learning-Community/grease/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/One-Learning-Community/grease/compare/v0.7.0...v0.8.0
