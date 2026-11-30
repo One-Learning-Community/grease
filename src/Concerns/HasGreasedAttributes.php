@@ -10,11 +10,13 @@ namespace Grease\Concerns;
  * every cast access), `getDates()` (a fresh array per call), the uncached
  * `Str::studly` + method_exists in `hasGetMutator`/`hasSetMutator`, and
  * `getDateFormat()` (which resolves a connection + grammar per date cast). All
- * memoized here; the cast caches are kept honest under runtime `mergeCasts()`.
+ * memoized here; the cast caches are kept honest under runtime `mergeCasts()`
+ * via {@see TracksGreaseCastDivergence}.
  */
 trait HasGreasedAttributes
 {
     use InteractsWithGreaseBlueprint;
+    use TracksGreaseCastDivergence;
 
     /**
      * Date format cached by connection NAME, not class — its key domain and its
@@ -24,9 +26,6 @@ trait HasGreasedAttributes
      * @var array<string, string>
      */
     protected static array $greaseDateFormatByConnection = [];
-
-    /** Set when a runtime mergeCasts() genuinely changes this instance's casts. */
-    protected bool $greaseCastsDiverged = false;
 
     public function getCasts()
     {
@@ -82,49 +81,5 @@ trait HasGreasedAttributes
 
         return static::$greaseDateFormatByConnection[$this->getConnectionName() ?? '@default']
             ??= $this->getConnection()->getQueryGrammar()->getDateFormat();
-    }
-
-    public function mergeCasts($casts)
-    {
-        $before = $this->casts;
-
-        $result = parent::mergeCasts($casts);
-
-        // A genuine change (withCasts / runtime mergeCasts) — stop trusting the
-        // per-class cast cache for this instance. Hydration self-merges, which
-        // re-merge identical casts, leave $this->casts unchanged and stay fast.
-        if ($this->casts !== $before) {
-            $this->greaseCastsDiverged = true;
-        }
-
-        return $result;
-    }
-
-    // getCasts() prepends [keyName => keyType] when incrementing, so these three
-    // per-instance properties feed its output. They're class-level in normal use
-    // (read once into the cache), but a *runtime* setter must drop this instance off
-    // the cached path — same divergence flag as mergeCasts(). The framework never
-    // calls these internally (hydration/relations don't touch them), so the warm path
-    // is unaffected; only explicit user calls diverge, and only the calling instance.
-
-    public function setKeyName($key)
-    {
-        $this->greaseCastsDiverged = true;
-
-        return parent::setKeyName($key);
-    }
-
-    public function setKeyType($type)
-    {
-        $this->greaseCastsDiverged = true;
-
-        return parent::setKeyType($type);
-    }
-
-    public function setIncrementing($value)
-    {
-        $this->greaseCastsDiverged = true;
-
-        return parent::setIncrementing($value);
     }
 }

@@ -23,6 +23,12 @@ All notable changes to `grease` are documented here. The format is based on
   merge uses the inherited escape predicate. Upstream's cases are now in the parity suite.
 - **Livewire parity test** pins `memo.route.uri`, which Livewire 4.4.9 added and which embeds
   the same random test-endpoint path as `memo.path`. Test-only; snapshot data was never affected.
+- **`HasGreasedCastProbes` now works on its own** ([#4](https://github.com/onelearningcommunity/grease/issues/4)).
+  Without `HasGreasedAttributes` it read an undeclared `$greaseCastsDiverged`, raising an
+  "Undefined property" warning on every probe (an `ErrorException` inside a Laravel app), and
+  nothing set the flag, so a runtime `mergeCasts()`/`withCasts()` got the class's cached probe
+  verdicts. The flag and its setters moved into a shared `TracksGreaseCastDivergence` trait that
+  both tiers use. `HasGrease` users were never affected.
 
 ## [0.9.1] - 2026-09-29
 
