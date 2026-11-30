@@ -6,6 +6,15 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **`HasGreasedCastProbes` now works on its own** ([#4](https://github.com/onelearningcommunity/grease/issues/4)).
+  Without `HasGreasedAttributes` it read an undeclared `$greaseCastsDiverged`, raising an
+  "Undefined property" warning on every probe (an `ErrorException` inside a Laravel app), and
+  nothing set the flag, so a runtime `mergeCasts()`/`withCasts()` got the class's cached probe
+  verdicts. The flag and its setters moved into a shared `TracksGreaseCastDivergence` trait that
+  both tiers use. `HasGrease` users were never affected.
+
 ## [0.9.1] - 2026-09-29
 
 ### Fixed

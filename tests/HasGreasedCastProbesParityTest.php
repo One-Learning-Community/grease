@@ -7,6 +7,7 @@ use Grease\Tests\Fixtures\GreasedSample;
 use Grease\Tests\Fixtures\SampleData;
 use Grease\Tests\Fixtures\Status;
 use Grease\Tests\Fixtures\VanillaSample;
+use Illuminate\Database\Eloquent\Model;
 use ReflectionMethod;
 
 /**
@@ -109,9 +110,69 @@ class HasGreasedCastProbesParityTest extends TestCase
         $this->assertSame(json_encode($vanilla->toArray()), json_encode($greased->toArray()));
     }
 
+    public function test_standalone_tier_reads_no_undeclared_property(): void
+    {
+        // Issue #4: used WITHOUT HasGreasedAttributes, the tier read `$greaseCastsDiverged`, a
+        // property only that tier declared — an "Undefined property" warning per probe, which a
+        // Laravel error handler turns into an ErrorException. The tier must stand on its own.
+        $warnings = [];
+        set_error_handler(function (int $no, string $msg) use (&$warnings) {
+            $warnings[] = $msg;
+
+            return true;
+        });
+
+        try {
+            $standalone = (new StandaloneCastProbesSample)->newFromBuilder(['status_val' => 'active', 'name' => 'x']);
+            $vanilla = (new StandaloneVanillaSample)->newFromBuilder(['status_val' => 'active', 'name' => 'x']);
+
+            $this->assertSame(json_encode($vanilla->toArray()), json_encode($standalone->toArray()));
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame([], $warnings);
+    }
+
+    public function test_standalone_tier_reflects_runtime_cast_divergence(): void
+    {
+        // Issue #4, second half: without HasGreasedAttributes nothing set the divergence flag,
+        // so a runtime mergeCasts() got the class's cached (stale) probe verdict.
+        $greased = new StandaloneCastProbesSample;
+        $this->assertFalse($this->probe($greased, 'isEnumCastable', 'free_key'));
+
+        $greased->mergeCasts(['free_key' => Status::class]);
+        $vanilla = new StandaloneVanillaSample;
+        $vanilla->mergeCasts(['free_key' => Status::class]);
+
+        $this->assertTrue($this->probe($vanilla, 'isEnumCastable', 'free_key'));
+        $this->assertSame(
+            $this->probe($vanilla, 'isEnumCastable', 'free_key'),
+            $this->probe($greased, 'isEnumCastable', 'free_key'),
+            'diverged key resolves live, not the cached false',
+        );
+    }
+
     /** Invoke a protected cast-probe via reflection. */
     private function probe(object $model, string $method, string $key): bool
     {
         return (new ReflectionMethod($model, $method))->invoke($model, $key);
     }
+}
+
+/** Only the cast-probe tier — no HasGreasedAttributes (issue #4). */
+class StandaloneCastProbesSample extends Model
+{
+    use HasGreasedCastProbes;
+
+    protected $guarded = [];
+
+    protected $casts = ['status_val' => Status::class];
+}
+
+class StandaloneVanillaSample extends Model
+{
+    protected $guarded = [];
+
+    protected $casts = ['status_val' => Status::class];
 }
