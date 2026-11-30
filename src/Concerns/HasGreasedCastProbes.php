@@ -25,8 +25,9 @@ namespace Grease\Concerns;
  *     `false`, and `??=` would treat that as "unset" and re-probe every row (the same
  *     `null`-memo trap {@see HasGreasedClassAttributes} documents).
  *   - A diverged instance (runtime `mergeCasts()`/`withCasts()` changed its casts) defers to
- *     live `parent::` resolution, reusing the `greaseCastsDiverged` flag from
- *     {@see HasGreasedAttributes} — so a key whose cast type changed at runtime is never
+ *     live `parent::` resolution via the `greaseCastsDiverged` flag from
+ *     {@see TracksGreaseCastDivergence} (shared with {@see HasGreasedAttributes}, so the tier
+ *     works standalone or paired) — so a key whose cast type changed at runtime is never
  *     answered from the per-class cache. `isClassCastable()` can throw `InvalidCastException`
  *     for an invalid cast; that throws on the cold path before anything is cached, exactly as
  *     vanilla, and re-throws next row.
@@ -34,6 +35,7 @@ namespace Grease\Concerns;
 trait HasGreasedCastProbes
 {
     use InteractsWithGreaseBlueprint;
+    use TracksGreaseCastDivergence;
 
     protected function isEnumCastable($key)
     {
