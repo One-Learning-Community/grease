@@ -3,6 +3,8 @@
 namespace Grease\Tests;
 
 use Grease\View\ComponentAttributeBag as GreasedBag;
+use Illuminate\Support\HtmlString;
+use Illuminate\Support\Stringable;
 use Illuminate\View\Compilers\BladeCompiler;
 use Illuminate\View\ComponentAttributeBag as VanillaBag;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -49,6 +51,50 @@ class ComponentAttributeBagMergeParityTest extends TestCase
 
         $this->assertSame($vMerged->getAttributes(), $gMerged->getAttributes());
         $this->assertSame((string) $vMerged, (string) $gMerged);
+    }
+
+    /**
+     * laravel/framework#62503 (XSS fix, 12.x + 13.x, 2026-11-16): appendable defaults are no
+     * longer flattened by the default-escape pass, an appendable default with no live attribute
+     * is resolved (and escaped) instead of stringified raw, and Stringable defaults are escaped
+     * while Htmlable ones are not. Upstream's own cases, with vanilla as the oracle.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  \Closure(VanillaBag): array<string, mixed>  $defaults  built from each bag, so prepends() is the bag's own
+     */
+    #[DataProvider('appendableScenarios')]
+    public function test_appendable_and_object_defaults_match_vanilla(array $attributes, \Closure $defaults, bool $escape = true): void
+    {
+        $vanilla = new VanillaBag($attributes);
+        $greased = new GreasedBag($attributes);
+
+        $vMerged = $vanilla->merge($defaults($vanilla), $escape);
+        $gMerged = $greased->merge($defaults($greased), $escape);
+
+        $this->assertSame($vMerged->getAttributes(), $gMerged->getAttributes());
+        $this->assertSame((string) $vMerged, (string) $gMerged);
+    }
+
+    public static function appendableScenarios(): array
+    {
+        $xss = 'x" onmouseover=alert(1) data-x="';
+        // One instance per scenario, shared by both bags — an Htmlable survives the merge as an
+        // object, and assertSame compares objects by identity.
+        $html = fn () => new HtmlString('<em>safe</em>');
+
+        return [
+            'Stringable default is escaped' => [[], fn () => ['title' => new Stringable($xss)]],
+            'Htmlable default is not escaped' => [[], (fn ($h) => static fn () => ['title' => $h])($html())],
+            'Stringable class prepend is escaped' => [['class' => 'bar'], fn ($b) => ['class' => $b->prepends(new Stringable($xss))]],
+            'Htmlable class prepend is not escaped' => [['class' => 'bar'], (fn ($h) => static fn ($b) => ['class' => $b->prepends($h)])($html())],
+            'class prepend, attribute absent' => [[], fn ($b) => ['class' => $b->prepends($xss)]],
+            'data prepend, attribute absent' => [[], fn ($b) => ['data-foo' => $b->prepends($xss)]],
+            'Stringable data prepend, attribute absent' => [[], fn ($b) => ['data-foo' => $b->prepends(new Stringable($xss))]],
+            'Htmlable data prepend, attribute absent' => [[], (fn ($h) => static fn ($b) => ['data-foo' => $b->prepends($h)])($html())],
+            'raw data prepend, escape=false' => [[], fn ($b) => ['data-foo' => $b->prepends('<em>raw</em>')], false],
+            'data prepend, attribute present' => [['data-controller' => 'modal'], fn ($b) => ['data-controller' => $b->prepends('base')]],
+            'prepend among plain defaults keeps order' => [['id' => 'i'], fn ($b) => ['a' => '1', 'data-x' => $b->prepends('p'), 'b' => '2']],
+        ];
     }
 
     public function test_merge_returns_a_greased_bag(): void

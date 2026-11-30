@@ -6,6 +6,24 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Laravel floors raised to `^12.73 || ^13.43`**, the releases carrying the component-attribute
+  XSS fix (laravel/framework#62503). Grease mirrors current vanilla with no version branches, so
+  the greased attribute bag now requires the fixed framework.
+
+### Fixed
+
+- **Greased `ComponentAttributeBag::merge()` mirrors laravel/framework#62503.** The upstream
+  fix stopped flattening `prepends()` defaults in the escape pass and resolves (and escapes)
+  any left unmerged. Without it, a greased bag on Laravel 12.73+/13.43+ dropped a `prepends()`
+  default on a non-`class`/`style` attribute that was also passed live (`data-controller="modal"`
+  instead of `"base modal"`), and over-escaped an `Htmlable` inside `prepends()`. Every XSS
+  payload from upstream's tests was already escaped before this change, since the greased
+  merge uses the inherited escape predicate. Upstream's cases are now in the parity suite.
+- **Livewire parity test** pins `memo.route.uri`, which Livewire 4.4.9 added and which embeds
+  the same random test-endpoint path as `memo.path`. Test-only; snapshot data was never affected.
+
 ## [0.9.1] - 2026-09-29
 
 ### Fixed

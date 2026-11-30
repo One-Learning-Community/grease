@@ -60,7 +60,7 @@ jobs:
         run: php benchmarks/realworld.php 1
 
   # Resolve the *lowest* versions our constraints allow, to prove each declared
-  # floor (illuminate ^12.69.2 / ^13.33) is honest — Grease overrides framework internals, so a
+  # floor (illuminate ^12.73 / ^13.43) is honest — Grease overrides framework internals, so a
   # method that only landed in a later 12.x patch would slip through "highest" CI.
   lowest:
     name: Lowest deps · PHP ${{ matrix.php }} · Laravel ${{ matrix.laravel }}
