@@ -21,7 +21,8 @@ use Illuminate\View\ComponentAttributeBag as BaseComponentAttributeBag;
  * render (see the profile in benchmarks/blade_profile.php). This override does the exact
  * same partition + append + final merge with two plain `foreach` loops and no Collections.
  *
- * Byte-identical to vanilla: same default-escaping predicate, the same appendable vs.
+ * Byte-identical to vanilla: same default-escaping predicate (appendable defaults skipped
+ * and resolved after the partition, as of the laravel/framework#62503 XSS fix), the same appendable vs.
  * non-appendable split (`class`/`style`/`AppendableAttributeValue` default), appendable
  * keys emitted before non-appendable ones (vanilla's `mapWithKeys()->merge()` order), and
  * the same `array_merge($defaults, $attributes)` final shape — so attribute order, and
@@ -38,9 +39,15 @@ class ComponentAttributeBag extends BaseComponentAttributeBag
      */
     public function merge(array $attributeDefaults = [], $escape = true)
     {
-        // Escape the default values, same predicate as the parent's array_map.
+        // Escape the default values, same predicate as the parent's array_map. Appendable
+        // defaults pass through untouched (laravel/framework#62503) — they're resolved, and
+        // escaped by their inner value, after the partition below reads them as objects.
+        $hasAppendable = false;
+
         foreach ($attributeDefaults as $key => $value) {
-            if ($this->shouldEscapeAttributeValue($escape, $value)) {
+            if ($value instanceof AppendableAttributeValue) {
+                $hasAppendable = true;
+            } elseif ($this->shouldEscapeAttributeValue($escape, $value)) {
                 $attributeDefaults[$key] = e($value);
             }
         }
@@ -70,6 +77,18 @@ class ComponentAttributeBag extends BaseComponentAttributeBag
                 $appendable[$key] = implode(' ', array_unique(array_filter([$defaultsValue, $value])));
             } else {
                 $nonAppendable[$key] = $value;
+            }
+        }
+
+        // Resolve any appendable default still in the map (vanilla's post-partition loop,
+        // #62503). Keys with a live attribute are overwritten by $appendable below, but are
+        // resolved anyway so the position and value match vanilla exactly. Skipped outright
+        // when there's none — the common case.
+        if ($hasAppendable) {
+            foreach ($attributeDefaults as $key => $value) {
+                if ($value instanceof AppendableAttributeValue) {
+                    $attributeDefaults[$key] = $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape);
+                }
             }
         }
 

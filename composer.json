@@ -17,10 +17,10 @@
     ],
     "require": {
         "php": "^8.2",
-        "illuminate/database": "^12.69.2 || ^13.33",
-        "illuminate/events": "^12.69.2 || ^13.33",
-        "illuminate/support": "^12.69.2 || ^13.33",
-        "illuminate/view": "^12.69.2 || ^13.33"
+        "illuminate/database": "^12.73 || ^13.43",
+        "illuminate/events": "^12.73 || ^13.43",
+        "illuminate/support": "^12.73 || ^13.43",
+        "illuminate/view": "^12.73 || ^13.43"
     },
     "require-dev": {
         "laravel/pint": "^1.29",

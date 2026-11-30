@@ -170,6 +170,12 @@ class LivewireParityTest extends TestCase
         $snapshot['memo']['id'] = 'fixed-id';
         $snapshot['memo']['path'] = 'fixed-path';
         $snapshot['memo']['name'] = 'fixed-name';
+
+        // Livewire 4.4.9+ also records the route; its uri embeds the same random test-endpoint
+        // path as memo.path, so pin it the same way (absent on older Livewire — leave it absent).
+        if (isset($snapshot['memo']['route'])) {
+            $snapshot['memo']['route']['uri'] = 'fixed-path';
+        }
         unset($snapshot['checksum']);
 
         return Checksum::generate($snapshot);
