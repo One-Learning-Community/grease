@@ -7,6 +7,7 @@ use Grease\Concerns\HasGreasedAcyclicSerialization;
 use Grease\Concerns\HasGreasedSerialization;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Model;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * An appended accessor that lazy-loads a relation as a side effect of
@@ -260,6 +261,98 @@ class CallableFallbackTarget
     {
         return 'the fallback was called';
     }
+
+    public static function returnsTrue(): bool
+    {
+        return true;
+    }
+}
+
+/** Models with a private static method, to check the fallback's is_callable() runs in Model's scope. */
+class VanillaWithPrivateStatic extends Model
+{
+    public $timestamps = false;
+
+    private static function secret(): string
+    {
+        return 'private called';
+    }
+}
+
+class GreasedWithPrivateStatic extends Model
+{
+    use HasGrease;
+
+    public $timestamps = false;
+
+    private static function secret(): string
+    {
+        return 'private called';
+    }
+}
+
+/** An append that is true only while vanilla's recursion guard is active for this model. */
+trait ReportsVanillaGuard
+{
+    public function getInGuardAttribute(): bool
+    {
+        return static::getRecursiveCallStack($this) !== [];
+    }
+}
+
+class GreasedReportsGuard extends Model
+{
+    use HasGrease;
+    use ReportsVanillaGuard;
+
+    public $timestamps = false;
+
+    protected $appends = ['in_guard'];
+}
+
+class OverridesWithoutRecursion extends GreasedReportsGuard
+{
+    protected function withoutRecursion($callback, $default = null)
+    {
+        return parent::withoutRecursion($callback, $default);
+    }
+}
+
+class OverridesGetRecursionCache extends GreasedReportsGuard
+{
+    protected static function getRecursionCache()
+    {
+        return parent::getRecursionCache();
+    }
+}
+
+class OverridesGetRecursiveCallStack extends GreasedReportsGuard
+{
+    protected static function getRecursiveCallStack($object): array
+    {
+        return parent::getRecursiveCallStack($object);
+    }
+}
+
+class OverridesSetRecursiveCallValue extends GreasedReportsGuard
+{
+    protected static function setRecursiveCallValue($object, string $hash, $value)
+    {
+        return parent::setRecursiveCallValue($object, $hash, $value);
+    }
+}
+
+class OverridesClearRecursiveCallValue extends GreasedReportsGuard
+{
+    protected static function clearRecursiveCallValue($object, string $hash)
+    {
+        parent::clearRecursiveCallValue($object, $hash);
+    }
+}
+
+class RedeclaresRecursionCache extends GreasedReportsGuard
+{
+    protected static $recursionCache;
 }
 
 /**
@@ -548,5 +641,78 @@ class HasGreasedToArrayRecursionParityTest extends TestCase
             json_encode((new PlainVanilla)->newFromBuilder($row)->toArray()),
             json_encode((new PlainGreased)->newFromBuilder($row)->toArray()),
         );
+    }
+
+    public function test_a_fallback_that_returns_true_is_not_mistaken_for_pending(): void
+    {
+        // The stored fallback is called on the second re-entry and returns true; vanilla then
+        // keeps returning true on the third.
+        $row = [0 => CallableFallbackTarget::class, 1 => 'returnsTrue'];
+        $vanilla = (new PlainVanilla)->newFromBuilder($row);
+        $greased = (new PlainGreased)->newFromBuilder($row);
+
+        foreach ([$vanilla, $greased] as $model) {
+            foreach (['a', 'b', 'c'] as $relation) {
+                $model->setRelation($relation, $model);
+            }
+        }
+
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
+        $this->assertSame([true, true], [$gOut['b'], $gOut['c']]);
+    }
+
+    public function test_the_fallback_callable_check_runs_in_models_scope(): void
+    {
+        // In vanilla the is_callable() check runs from Model's scope, where the model's private
+        // static isn't visible, so the call goes through __callStatic and fails the same way.
+        $outcomes = [];
+
+        foreach ([[new VanillaWithPrivateStatic, VanillaWithPrivateStatic::class], [new GreasedWithPrivateStatic, GreasedWithPrivateStatic::class]] as [$prototype, $class]) {
+            $model = $prototype->newFromBuilder([0 => $class, 1 => 'secret']);
+            $model->setRelation('a', $model);
+            $model->setRelation('b', $model);
+
+            try {
+                $outcomes[] = json_encode($model->toArray());
+            } catch (\Throwable $error) {
+                $outcomes[] = get_class($error).': '.str_replace($class, 'Model', $error->getMessage());
+            }
+        }
+
+        $this->assertSame($outcomes[0], $outcomes[1]);
+    }
+
+    /** @return array<string, array{0: class-string<Model>}> */
+    public static function guardCustomizations(): array
+    {
+        return [
+            'withoutRecursion()' => [OverridesWithoutRecursion::class],
+            'getRecursionCache()' => [OverridesGetRecursionCache::class],
+            'getRecursiveCallStack()' => [OverridesGetRecursiveCallStack::class],
+            'setRecursiveCallValue()' => [OverridesSetRecursiveCallValue::class],
+            'clearRecursiveCallValue()' => [OverridesClearRecursiveCallValue::class],
+            'redeclared $recursionCache' => [RedeclaresRecursionCache::class],
+        ];
+    }
+
+    /** @param  class-string<Model>  $class */
+    #[DataProvider('guardCustomizations')]
+    public function test_each_guard_customization_keeps_vanillas_path(string $class): void
+    {
+        $model = (new $class)->newFromBuilder(['id' => 1]);
+        $model->setRelation('buddy', (new $class)->newFromBuilder(['id' => 2]));
+
+        $this->assertSame(['id' => 1, 'in_guard' => true, 'buddy' => ['id' => 2, 'in_guard' => true]], $model->toArray());
+    }
+
+    public function test_an_uncustomized_model_takes_the_fast_path(): void
+    {
+        // The control for the test above: without a customization, vanilla's guard never runs.
+        $model = (new GreasedReportsGuard)->newFromBuilder(['id' => 1]);
+        $model->setRelation('buddy', (new GreasedReportsGuard)->newFromBuilder(['id' => 2]));
+
+        $this->assertSame(['id' => 1, 'in_guard' => false, 'buddy' => ['id' => 2, 'in_guard' => false]], $model->toArray());
     }
 }

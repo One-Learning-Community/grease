@@ -4,8 +4,10 @@ namespace Grease\Concerns;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use ReflectionException;
 use ReflectionMethod;
 use ReflectionProperty;
+use stdClass;
 use WeakMap;
 
 /**
@@ -94,19 +96,37 @@ trait HasGreasedSerialization
         }
 
         $running = self::$greaseToArrayRunning ??= new WeakMap;
+        $pending = self::$greaseFallbackPending ??= new stdClass;
 
         if ($running->offsetExists($this)) {
             $fallback = $running[$this];
 
-            if ($fallback === true || is_callable($fallback)) {
-                $fallback = $fallback === true ? $this->attributesToArray() : call_user_func($fallback);
+            if ($fallback === $pending) {
+                // Vanilla's first re-entry calls its fallback closure, fn () => $this->attributesToArray().
+                $fallback = $this->attributesToArray();
+                $running[$this] = $fallback;
+
+                return $fallback;
+            }
+
+            // Later re-entries re-check the stored value with is_callable() and call it if so, from
+            // Model's scope as vanilla's trait method does, so visibility matches too.
+            self::$greaseResolveFallback ??= Closure::bind(
+                static fn (mixed $value): array => is_callable($value) ? [true, call_user_func($value)] : [false, $value],
+                null,
+                Model::class,
+            );
+
+            [$called, $fallback] = (self::$greaseResolveFallback)($fallback);
+
+            if ($called) {
                 $running[$this] = $fallback;
             }
 
             return $fallback;
         }
 
-        $running[$this] = true;
+        $running[$this] = $pending;
 
         try {
             return array_merge($this->attributesToArray(), $this->relationsToArray());
@@ -116,31 +136,45 @@ trait HasGreasedSerialization
     }
 
     /**
-     * Models whose `toArray()` is currently running, mapped to `true` (running, fallback not yet
-     * computed) or the memoized fallback. Keyed by the model object, like vanilla's own
-     * `$recursionCache`, so it adds no instance state (nothing leaks into `serialize()` or
-     * `get_object_vars()`) and a clone made mid-serialization starts clean.
+     * Models whose `toArray()` is currently running, mapped to {@see $greaseFallbackPending}
+     * (running, fallback not yet computed) or the memoized fallback. Keyed by the model object,
+     * like vanilla's own `$recursionCache`, so it adds no instance state (nothing leaks into
+     * `serialize()` or `get_object_vars()`) and a clone made mid-serialization starts clean.
      *
      * @var WeakMap<object, mixed>|null
      */
     private static ?WeakMap $greaseToArrayRunning = null;
 
     /**
+     * Marks "fallback not computed yet". A private object, so no value a model's attributes or a
+     * fallback callable can produce is ever mistaken for it (a plain `true` could be).
+     */
+    private static ?stdClass $greaseFallbackPending = null;
+
+    /** @var (Closure(mixed): array{0: bool, 1: mixed})|null resolves a stored fallback in Model's scope */
+    private static ?Closure $greaseResolveFallback = null;
+
+    /**
      * Whether this class customizes any part of vanilla's recursion guard: `withoutRecursion()`
      * itself (e.g. {@see HasGreasedAcyclicSerialization}), the cache helpers it calls
      * (`getRecursionCache()` — say, a per-coroutine map — and the stack get/set/clear methods), or
      * a redeclared `$recursionCache`. Any of those means the app relies on the guard's internals,
-     * so the class keeps vanilla's path.
+     * so the class keeps vanilla's path. If a future Laravel renames or removes one of them, the
+     * class also keeps vanilla's path rather than failing.
      */
     private function greaseCustomizesRecursionGuard(): bool
     {
-        foreach (['withoutRecursion', 'getRecursionCache', 'getRecursiveCallStack', 'setRecursiveCallValue', 'clearRecursiveCallValue'] as $method) {
-            if ((new ReflectionMethod($this, $method))->getDeclaringClass()->getName() !== Model::class) {
-                return true;
+        try {
+            foreach (['withoutRecursion', 'getRecursionCache', 'getRecursiveCallStack', 'setRecursiveCallValue', 'clearRecursiveCallValue'] as $method) {
+                if ((new ReflectionMethod($this, $method))->getDeclaringClass()->getName() !== Model::class) {
+                    return true;
+                }
             }
-        }
 
-        return (new ReflectionProperty($this, 'recursionCache'))->getDeclaringClass()->getName() !== Model::class;
+            return (new ReflectionProperty($this, 'recursionCache'))->getDeclaringClass()->getName() !== Model::class;
+        } catch (ReflectionException) {
+            return true;
+        }
     }
 
     /**

@@ -16,18 +16,20 @@ All notable changes to `grease` are documented here. The format is based on
   so an uncached count query ran twice, and an append that checked `relationLoaded()` saw `true` where
   vanilla sees `false`. `toArray()` now follows vanilla's order exactly: mark the model as running,
   compute attributes once, then relations. The cheaper guard from 0.9.3 is what makes the shortcut
-  unnecessary. A relation-less `get()->toArray()` is still about 19% faster than vanilla (it was 21%).
+  unnecessary. A relation-less `get()->toArray()` is still about 18% faster than vanilla (it was 21%).
 - **Models that customize the recursion guard's internals keep vanilla's path.** 0.9.3 only checked for
   a `withoutRecursion()` override. A model overriding `getRecursionCache()` (for example, a
   per-coroutine map), the stack get/set/clear helpers, or redeclaring `$recursionCache` now keeps
-  `parent::toArray()` too.
-- **Edge cases that now match vanilla exactly.** A memoized cycle fallback that happens to be a
-  callable array is called on later re-entries, as vanilla's `is_callable()` check does. Integer
-  attribute keys are renumbered by `array_merge()` even with no relations loaded. Both need columns
-  named with integers.
+  `parent::toArray()` too. If a future Laravel renames one of those, models keep vanilla's path
+  instead of failing.
+- **Edge cases that now match vanilla exactly.** These all need columns named with integers:
+  - A memoized cycle fallback that happens to be a callable array is called on later re-entries, as
+    vanilla's `is_callable()` check does. That check now runs from `Model`'s scope, like vanilla's.
+  - A fallback that returns `true` is no longer mistaken for "not computed yet".
+  - Integer attribute keys are renumbered by `array_merge()` even with no relations loaded.
 
-Found by an independent review of 0.9.3. All four reproductions are now in
-`HasGreasedToArrayRecursionParityTest`.
+Found by an independent review of 0.9.3 and a second review of the fix. Every reproduction is now in
+`HasGreasedToArrayRecursionParityTest`, which also checks each guard customization separately.
 
 ## [0.9.3] - 2026-12-03
 
