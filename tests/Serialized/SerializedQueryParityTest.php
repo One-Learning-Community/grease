@@ -6,6 +6,7 @@ use Grease\Concerns\HasGrease;
 use Grease\Serialized\Fallback;
 use Grease\Serialized\GreaseSerializedServiceProvider;
 use Grease\Serialized\SerializationPlan;
+use Grease\Serialized\SerializedMismatch;
 use Grease\Serialized\SerializedQuery;
 use Grease\Tests\Fixtures\Status;
 use Grease\Tests\TestCase;
@@ -118,6 +119,15 @@ class SqAccessor extends SqPost
     }
 }
 
+/** Like the platform's BaseModel: jsonSerialize() does more than toArray(). */
+class SqJsonSerialize extends SqPost
+{
+    public function jsonSerialize(): mixed
+    {
+        return $this->toArray() + ['serialized_by' => 'jsonSerialize'];
+    }
+}
+
 /**
  * The contract for `->greased()`: for every query shape it supports, the JSON of the result is
  * byte-identical to the JSON of the ordinary Eloquent query. Strict mode is on throughout, so a
@@ -190,6 +200,9 @@ class SerializedQueryParityTest extends TestCase
     protected function tearDown(): void
     {
         SerializedQuery::$strict = false;
+        SerializedQuery::$verify = false;
+        SerializedQuery::$reportFallback = null;
+        SerializationPlan::forgetTrustedAppends();
 
         parent::tearDown();
     }
@@ -331,5 +344,89 @@ class SerializedQueryParityTest extends TestCase
         $this->expectException(Fallback::class);
 
         SqProfile::query()->greased()->get();
+    }
+
+    public function test_verify_mode_passes_on_matching_output(): void
+    {
+        SerializedQuery::$verify = true;
+
+        $result = SqAuthor::with('posts.comments')->orderBy('id')->greased()->paginate(2);
+
+        $this->assertCount(2, $result->items());
+    }
+
+    public function test_mismatch_names_the_first_difference(): void
+    {
+        $expected = [['id' => 1, 'author' => ['name' => 'a', 'created_at' => '2026-01-01T00:00:00.000000Z']]];
+        $actual = [['id' => 1, 'author' => ['name' => 'a', 'created_at' => '2026-01-01 00:00:00']]];
+
+        try {
+            SerializedMismatch::assertSame($expected, $actual, SqPost::query()->where('id', 1));
+            $this->fail('a mismatch should throw');
+        } catch (SerializedMismatch $mismatch) {
+            $this->assertStringContainsString('SqPost at .0.author.created_at', $mismatch->getMessage());
+            $this->assertStringContainsString('"2026-01-01 00:00:00"', $mismatch->getMessage());
+        }
+
+        SerializedMismatch::assertSame($expected, $expected, SqPost::query());
+    }
+
+    public function test_fallbacks_are_reported_with_their_reason(): void
+    {
+        SerializedQuery::$strict = false;
+        $reported = [];
+        SerializedQuery::$reportFallback = function (Fallback $reason, Builder $query) use (&$reported) {
+            $reported[] = [$reason->getMessage(), $query->getModel()::class];
+        };
+
+        SqAppends::query()->greased()->get();
+        SqPost::query()->greased()->get();
+
+        $this->assertSame([['appends (shout)', SqAppends::class]], $reported);
+    }
+
+    public function test_jsonserialize_override_falls_back_for_get_but_not_paginate(): void
+    {
+        // get() results are encoded through each model's jsonSerialize(), so its override counts.
+        try {
+            SqJsonSerialize::query()->greased()->get();
+            $this->fail('strict mode should refuse get() on a jsonSerialize() override');
+        } catch (Fallback $fallback) {
+            $this->assertStringContainsString('jsonSerialize', $fallback->getMessage());
+        }
+
+        SerializedQuery::$strict = false;
+        $this->assertSame(SqJsonSerialize::query()->orderBy('id')->get()->toJson(), SqJsonSerialize::query()->orderBy('id')->greased()->get()->toJson());
+        $this->assertSame(json_encode(SqJsonSerialize::query()->find(3)), json_encode(SqJsonSerialize::query()->greased()->find(3)));
+
+        // A paginator encodes items with toArray(), so the fast path applies and still matches.
+        SerializedQuery::$strict = true;
+        $this->assertSame(
+            SqJsonSerialize::with('author')->orderBy('id')->paginate(5)->toJson(),
+            SqJsonSerialize::with('author')->orderBy('id')->greased()->paginate(5)->toJson(),
+        );
+    }
+
+    public function test_trusted_append_takes_the_fast_path_and_matches(): void
+    {
+        // 'shout' reads only the row's own title, so trusting it is a true promise.
+        SerializedQuery::trustAppends(SqPost::class, ['shout']);
+
+        $this->assertGreasedGetMatches(fn () => SqAppends::query()->orderBy('id'));
+        $this->assertGreasedGetMatches(fn () => SqAppends::with('author')->orderByDesc('id'));
+        $this->assertSame(
+            SqAppends::with('comments')->orderBy('id')->paginate(4)->toJson(),
+            SqAppends::with('comments')->orderBy('id')->greased()->paginate(4)->toJson(),
+        );
+    }
+
+    public function test_trust_covers_only_the_named_appends(): void
+    {
+        SerializedQuery::trustAppends(SqPost::class, ['something_else']);
+
+        $this->expectException(Fallback::class);
+        $this->expectExceptionMessage('appends (shout)');
+
+        SqAppends::query()->greased()->get();
     }
 }

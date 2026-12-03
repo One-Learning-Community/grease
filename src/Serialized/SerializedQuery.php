@@ -32,7 +32,33 @@ final class SerializedQuery
     /** Throw instead of falling back, to find queries that never take the fast path. */
     public static bool $strict = false;
 
+    /**
+     * Also run the ordinary query and throw {@see SerializedMismatch} if the JSON differs. Meant
+     * for local and testing: it doubles the work, but proves the fast path on your real data.
+     */
+    public static bool $verify = false;
+
+    /**
+     * Called with the reason and the query whenever the fast path isn't taken, so an app can log
+     * which queries fall back.
+     *
+     * @var (Closure(Fallback, Builder): void)|null
+     */
+    public static ?Closure $reportFallback = null;
+
     public function __construct(private Builder $builder) {}
+
+    /**
+     * Vouch that these appended accessors read only the row's own columns, so models using them
+     * can take the fast path. See {@see SerializationPlan::trustAppends()}.
+     *
+     * @param  class-string<Model>  $class
+     * @param  array<int, string>  $appends
+     */
+    public static function trustAppends(string $class, array $appends): void
+    {
+        SerializationPlan::trustAppends($class, $appends);
+    }
 
     /**
      * @param  array<int, string>|string  $columns
@@ -40,17 +66,46 @@ final class SerializedQuery
      */
     public function get(array|string $columns = ['*']): Collection
     {
-        $columns = (array) $columns;
+        // A collection returned from a controller is encoded through each model's jsonSerialize().
+        return $this->run((array) $columns, viaJsonSerialize: true);
+    }
+
+    /**
+     * @param  array<int, string>  $columns
+     * @param  bool  $viaJsonSerialize  whether the ordinary result would be encoded through each
+     *                                  model's `jsonSerialize()` (a collection or a model) rather
+     *                                  than `toArray()` (a paginator's items)
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function run(array $columns, bool $viaJsonSerialize): Collection
+    {
+        $ordinary = fn (): array => $viaJsonSerialize
+            ? $this->builder->get($columns)->jsonSerialize()
+            : $this->builder->get($columns)->toArray();
 
         try {
-            return new Collection($this->fetch($this->builder, $columns)[1]);
+            if ($viaJsonSerialize && SerializationPlan::isOverridden($this->builder->getModel(), 'jsonSerialize')) {
+                throw new Fallback('model overrides jsonSerialize()');
+            }
+
+            $result = $this->fetch($this->builder, $columns)[1];
         } catch (Fallback $reason) {
+            if (self::$reportFallback !== null) {
+                (self::$reportFallback)($reason, $this->builder);
+            }
+
             if (self::$strict) {
                 throw $reason;
             }
 
-            return new Collection($this->builder->get($columns)->toArray());
+            return new Collection($ordinary());
         }
+
+        if (self::$verify) {
+            SerializedMismatch::assertSame($ordinary(), $result, $this->builder);
+        }
+
+        return new Collection($result);
     }
 
     /** @return array<string, mixed>|null */
@@ -76,8 +131,9 @@ final class SerializedQuery
 
         $perPage = value($perPage, $total) ?: $this->builder->getModel()->getPerPage();
 
+        // A paginator encodes its items with toArray(), so a jsonSerialize() override doesn't apply.
         $results = $total
-            ? (new self((clone $this->builder)->forPage($page, $perPage)))->get($columns)
+            ? (new self((clone $this->builder)->forPage($page, $perPage)))->run((array) $columns, viaJsonSerialize: false)
             : new Collection;
 
         return Container::getInstance()->makeWith(LengthAwarePaginator::class, [
