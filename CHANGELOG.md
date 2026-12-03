@@ -6,6 +6,29 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-03
+
+### Fixed
+
+- **Appends no longer run twice when one of them lazy-loads a relation.** This bug predates 0.9.3: it
+  came from the relation-less `toArray()` shortcut. That shortcut computed attributes, saw a relation
+  appear, and computed them again inside the guard. Every append before the lazy-loading one ran twice,
+  so an uncached count query ran twice, and an append that checked `relationLoaded()` saw `true` where
+  vanilla sees `false`. `toArray()` now follows vanilla's order exactly: mark the model as running,
+  compute attributes once, then relations. The cheaper guard from 0.9.3 is what makes the shortcut
+  unnecessary. A relation-less `get()->toArray()` is still about 19% faster than vanilla (it was 21%).
+- **Models that customize the recursion guard's internals keep vanilla's path.** 0.9.3 only checked for
+  a `withoutRecursion()` override. A model overriding `getRecursionCache()` (for example, a
+  per-coroutine map), the stack get/set/clear helpers, or redeclaring `$recursionCache` now keeps
+  `parent::toArray()` too.
+- **Edge cases that now match vanilla exactly.** A memoized cycle fallback that happens to be a
+  callable array is called on later re-entries, as vanilla's `is_callable()` check does. Integer
+  attribute keys are renumbered by `array_merge()` even with no relations loaded. Both need columns
+  named with integers.
+
+Found by an independent review of 0.9.3. All four reproductions are now in
+`HasGreasedToArrayRecursionParityTest`.
+
 ## [0.9.3] - 2026-12-03
 
 ### Changed
@@ -649,7 +672,8 @@ dirty-check.
 - PHP 8.2+
 - Laravel 12 / 13
 
-[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/One-Learning-Community/grease/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/One-Learning-Community/grease/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/One-Learning-Community/grease/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/One-Learning-Community/grease/compare/v0.9.0...v0.9.1

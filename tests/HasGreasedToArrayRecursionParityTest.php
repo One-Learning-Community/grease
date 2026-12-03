@@ -154,6 +154,115 @@ class ThrowsOnceArrayable implements Arrayable
 }
 
 /**
+ * Three appends in a row: a flag that reads relationLoaded(), a tick counter, and an append that
+ * lazy-loads the relation. Vanilla computes attributes once, before the relation exists, so the
+ * flag is false and the tick is 1. Computing attributes twice would show true and 2.
+ */
+trait FlagsThenLazyLoads
+{
+    public int $ticks = 0;
+
+    public function getKidsLoadedAttribute(): bool
+    {
+        return $this->relationLoaded('kids');
+    }
+
+    public function getTickAttribute(): int
+    {
+        return ++$this->ticks;
+    }
+
+    public function getKidCountAttribute(): int
+    {
+        if (! $this->relationLoaded('kids')) {
+            $this->setRelation('kids', collect([['id' => 7]]));
+        }
+
+        return $this->kids->count();
+    }
+}
+
+class VanillaFlagsThenLazyLoads extends Model
+{
+    use FlagsThenLazyLoads;
+
+    public $timestamps = false;
+
+    protected $appends = ['kids_loaded', 'tick', 'kid_count'];
+}
+
+class GreasedFlagsThenLazyLoads extends Model
+{
+    use FlagsThenLazyLoads;
+    use HasGrease;
+
+    public $timestamps = false;
+
+    protected $appends = ['kids_loaded', 'tick', 'kid_count'];
+}
+
+/**
+ * Customizes vanilla's guard plumbing without touching withoutRecursion(): counts stack writes and
+ * reports whether the guard is active while the append runs.
+ */
+trait InspectsRecursionGuard
+{
+    public static int $stackWrites = 0;
+
+    protected static function setRecursiveCallValue($object, string $hash, $value)
+    {
+        static::$stackWrites++;
+
+        return parent::setRecursiveCallValue($object, $hash, $value);
+    }
+
+    public function getInGuardAttribute(): bool
+    {
+        return static::getRecursiveCallStack($this) !== [];
+    }
+}
+
+class VanillaInspectsGuard extends Model
+{
+    use InspectsRecursionGuard;
+
+    public $timestamps = false;
+
+    protected $appends = ['in_guard'];
+}
+
+class GreasedInspectsGuard extends Model
+{
+    use HasGrease;
+    use InspectsRecursionGuard;
+
+    public $timestamps = false;
+
+    protected $appends = ['in_guard'];
+}
+
+class PlainVanilla extends Model
+{
+    public $timestamps = false;
+}
+
+class PlainGreased extends Model
+{
+    use HasGrease;
+
+    public $timestamps = false;
+}
+
+/** A deterministic static callable, for attributes that happen to form `[class, method]`. */
+class CallableFallbackTarget
+{
+    public static function called(): string
+    {
+        return 'the fallback was called';
+    }
+}
+
+/**
  * {@see HasGreasedSerialization::toArray()} short-circuits the
  * circular-recursion guard when no relations are loaded: vanilla wraps every `toArray()` in
  * `withoutRecursion()` (a `debug_backtrace` + `Onceable` hash per call), but with
@@ -383,5 +492,61 @@ class HasGreasedToArrayRecursionParityTest extends TestCase
 
         $this->assertSame(['id' => 1, 'buddy' => ['id' => 2]], $instance->toArray());
         $this->assertSame(1, $instance->guardCalls, 'the class\'s own withoutRecursion() was used');
+    }
+
+    public function test_attributes_are_computed_once_when_an_append_lazy_loads_a_relation(): void
+    {
+        $vanilla = (new VanillaFlagsThenLazyLoads)->newFromBuilder(['id' => 1]);
+        $greased = (new GreasedFlagsThenLazyLoads)->newFromBuilder(['id' => 1]);
+
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
+        $this->assertSame([false, 1], [$gOut['kids_loaded'], $gOut['tick']], 'appends ran once, before the relation existed');
+    }
+
+    public function test_customized_guard_plumbing_is_honored(): void
+    {
+        $vanilla = (new VanillaInspectsGuard)->newFromBuilder(['id' => 1]);
+        $greased = (new GreasedInspectsGuard)->newFromBuilder(['id' => 1]);
+        $vanilla->setRelation('buddy', (new VanillaInspectsGuard)->newFromBuilder(['id' => 2]));
+        $greased->setRelation('buddy', (new GreasedInspectsGuard)->newFromBuilder(['id' => 2]));
+
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
+        $this->assertTrue($gOut['in_guard'], 'the greased model ran inside vanilla\'s guard');
+        $this->assertSame(VanillaInspectsGuard::$stackWrites, GreasedInspectsGuard::$stackWrites);
+    }
+
+    public function test_a_callable_fallback_is_called_on_later_reentry_like_vanilla(): void
+    {
+        // Vanilla re-checks the memoized fallback with is_callable(). Attributes keyed 0 and 1
+        // that name a static method form a callable array, so the second re-entry calls it.
+        $row = [0 => CallableFallbackTarget::class, 1 => 'called'];
+        $vanilla = (new PlainVanilla)->newFromBuilder($row);
+        $greased = (new PlainGreased)->newFromBuilder($row);
+
+        foreach ([$vanilla, $greased] as $model) {
+            $model->setRelation('first', $model);
+            $model->setRelation('second', $model);
+        }
+
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
+        $this->assertSame('the fallback was called', $gOut['second']);
+    }
+
+    public function test_integer_attribute_keys_are_reindexed_like_vanilla(): void
+    {
+        // Vanilla always array_merge()s attributes with relations, which renumbers integer keys,
+        // even when no relation is loaded.
+        $row = [5 => 'five', 'name' => 'x'];
+
+        $this->assertSame(
+            json_encode((new PlainVanilla)->newFromBuilder($row)->toArray()),
+            json_encode((new PlainGreased)->newFromBuilder($row)->toArray()),
+        );
     }
 }
