@@ -3,7 +3,9 @@
 namespace Grease\Tests;
 
 use Grease\Concerns\HasGrease;
+use Grease\Concerns\HasGreasedAcyclicSerialization;
 use Grease\Concerns\HasGreasedSerialization;
+use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -44,6 +46,111 @@ class GreasedAppendLoadsRelation extends Model
     protected $table = 'al';
 
     protected $appends = ['kid_count'];
+}
+
+/**
+ * An append whose value changes on every read — a per-instance tick counter. It makes the
+ * guard's fallback memo observable: vanilla computes the fallback attributesToArray() on the
+ * first re-entry and returns that same array to later re-entries, so a second re-entry must
+ * show the same tick, not a fresh one.
+ */
+trait TicksOnEveryRead
+{
+    public int $ticks = 0;
+
+    public function getTickAttribute(): int
+    {
+        return ++$this->ticks;
+    }
+}
+
+class VanillaTicking extends Model
+{
+    use TicksOnEveryRead;
+
+    public $timestamps = false;
+
+    protected $table = 'tk';
+
+    protected $appends = ['tick'];
+}
+
+class GreasedTicking extends Model
+{
+    use HasGrease;
+    use TicksOnEveryRead;
+
+    public $timestamps = false;
+
+    protected $table = 'tk';
+
+    protected $appends = ['tick'];
+}
+
+/**
+ * An append that serializes a clone of its own model in the middle of the model's toArray().
+ * Vanilla keys its guard by object, so the clone is not "already running" and serializes in
+ * full. A guard that lived in a copied instance property would hand the clone the parent's
+ * running state and truncate it to attributes only.
+ */
+trait SerializesACloneOfItself
+{
+    public static bool $cloning = false;
+
+    public function getCloneKeysAttribute(): ?string
+    {
+        if (static::$cloning) {
+            return null;
+        }
+
+        static::$cloning = true;
+
+        try {
+            return implode(',', array_keys((clone $this)->toArray()));
+        } finally {
+            static::$cloning = false;
+        }
+    }
+}
+
+class VanillaClonesItself extends Model
+{
+    use SerializesACloneOfItself;
+
+    public $timestamps = false;
+
+    protected $table = 'cl';
+
+    protected $appends = ['clone_keys'];
+}
+
+class GreasedClonesItself extends Model
+{
+    use HasGrease;
+    use SerializesACloneOfItself;
+
+    public $timestamps = false;
+
+    protected $table = 'cl';
+
+    protected $appends = ['clone_keys'];
+}
+
+/** A relation value that throws on its first toArray() and serializes normally afterwards. */
+class ThrowsOnceArrayable implements Arrayable
+{
+    private bool $thrown = false;
+
+    public function toArray(): array
+    {
+        if (! $this->thrown) {
+            $this->thrown = true;
+
+            throw new \RuntimeException('first serialization fails');
+        }
+
+        return ['ok' => true];
+    }
 }
 
 /**
@@ -148,5 +255,133 @@ class HasGreasedToArrayRecursionParityTest extends TestCase
         $gB->setRelation('peer', $gA);
 
         $this->assertSame(json_encode($vA->toArray()), json_encode($gA->toArray()));
+    }
+
+    public function test_three_model_cycle_matches_vanilla(): void
+    {
+        // A -> B -> C -> A: the guard must hold across a longer loop, keyed per object.
+        [$vA, $gA] = $this->pair($this->sampleRow(['id' => 1]));
+        [$vB, $gB] = $this->pair($this->sampleRow(['id' => 2]));
+        [$vC, $gC] = $this->pair($this->sampleRow(['id' => 3]));
+
+        $vA->setRelation('next', $vB);
+        $vB->setRelation('next', $vC);
+        $vC->setRelation('next', $vA);
+        $gA->setRelation('next', $gB);
+        $gB->setRelation('next', $gC);
+        $gC->setRelation('next', $gA);
+
+        $this->assertSame(json_encode($vA->toArray()), json_encode($gA->toArray()));
+        $this->assertSame(json_encode($vB->toArray()), json_encode($gB->toArray()), 'entering the loop elsewhere');
+    }
+
+    public function test_cycle_through_a_collection_relation_matches_vanilla(): void
+    {
+        // A parent whose children collection points back at the parent: the hasMany + belongsTo
+        // loop you get from wiring an inverse relation by hand.
+        [$vParent, $gParent] = $this->pair($this->sampleRow(['id' => 1]));
+        $vKids = [];
+        $gKids = [];
+
+        foreach ([2, 3, 4] as $id) {
+            [$vKid, $gKid] = $this->pair($this->sampleRow(['id' => $id]));
+            $vKid->setRelation('parent', $vParent);
+            $gKid->setRelation('parent', $gParent);
+            $vKids[] = $vKid;
+            $gKids[] = $gKid;
+        }
+
+        $vParent->setRelation('children', $vParent->newCollection($vKids));
+        $gParent->setRelation('children', $gParent->newCollection($gKids));
+
+        $this->assertSame(json_encode($vParent->toArray()), json_encode($gParent->toArray()));
+        $this->assertSame(json_encode($vKids[0]->toArray()), json_encode($gKids[0]->toArray()), 'entering from a child');
+    }
+
+    public function test_repeated_reentry_returns_the_memoized_fallback_like_vanilla(): void
+    {
+        // Two relations both point back at the model. The outer call reads tick 1; the first
+        // re-entry computes the fallback (tick 2); the second re-entry must get that memoized
+        // array (tick 2 again), not recompute it (tick 3).
+        $vanilla = (new VanillaTicking)->newFromBuilder(['id' => 1]);
+        $greased = (new GreasedTicking)->newFromBuilder(['id' => 1]);
+
+        foreach ([$vanilla, $greased] as $model) {
+            $model->setRelation('first', $model);
+            $model->setRelation('second', $model);
+        }
+
+        $vOut = $vanilla->toArray();
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vOut), json_encode($gOut));
+        $this->assertSame([1, 2, 2], [$gOut['tick'], $gOut['first']['tick'], $gOut['second']['tick']]);
+
+        // The memo lasts only for one outer call: the next call starts fresh in both.
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($greased->toArray()));
+    }
+
+    public function test_clone_made_mid_serialization_is_not_treated_as_running(): void
+    {
+        $vanilla = (new VanillaClonesItself)->newFromBuilder(['id' => 1]);
+        $greased = (new GreasedClonesItself)->newFromBuilder(['id' => 1]);
+        [$vRel, $gRel] = $this->pair($this->sampleRow(['id' => 2]));
+        $vanilla->setRelation('buddy', $vRel);
+        $greased->setRelation('buddy', $gRel);
+
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
+        $this->assertStringContainsString('buddy', $gOut['clone_keys'], 'the clone serialized its relation, not just attributes');
+    }
+
+    public function test_exception_during_serialization_leaves_no_stale_guard(): void
+    {
+        // If toArray() throws, the guard must be released (vanilla clears it in a finally), or
+        // the next call would be mistaken for a re-entry and return attributes only.
+        [$vanilla, $greased] = $this->pair($this->sampleRow());
+        $vanilla->setRelation('flaky', new ThrowsOnceArrayable);
+        $greased->setRelation('flaky', new ThrowsOnceArrayable);
+
+        foreach ([$vanilla, $greased] as $model) {
+            try {
+                $model->toArray();
+                $this->fail('the first serialization should throw');
+            } catch (\RuntimeException) {
+            }
+        }
+
+        $gOut = $greased->toArray();
+
+        $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
+        $this->assertSame(['ok' => true], $gOut['flaky']);
+    }
+
+    public function test_acyclic_trait_keeps_its_own_unguarded_path(): void
+    {
+        // A model that overrides withoutRecursion() (here via HasGreasedAcyclicSerialization) keeps
+        // parent::toArray(), so its override still runs — and on acyclic data matches vanilla.
+        $model = new class extends Model
+        {
+            use HasGrease;
+            use HasGreasedAcyclicSerialization;
+
+            public int $guardCalls = 0;
+
+            public $timestamps = false;
+
+            protected function withoutRecursion($callback, $default = null)
+            {
+                $this->guardCalls++;
+
+                return $callback();
+            }
+        };
+
+        $instance = $model->newFromBuilder(['id' => 1]);
+        $instance->setRelation('buddy', $model->newFromBuilder(['id' => 2]));
+
+        $this->assertSame(['id' => 1, 'buddy' => ['id' => 2]], $instance->toArray());
+        $this->assertSame(1, $instance->guardCalls, 'the class\'s own withoutRecursion() was used');
     }
 }

@@ -5,9 +5,10 @@ Laravel recomputes per row, render, request, or query. This page ranks them by *
 you to turn on**, **what you're promising** (almost always nothing), and **what it's worth**.
 
 ::: tip If you read nothing else
-Add **`HasGrease`** to your models. Then add **`HasGreasedAcyclicSerialization`** too — unless
-your models are self-referential trees. Those two are the no-brainers: trivial to enable,
-byte-identical, and they carry the biggest, broadest wins.
+Add **`HasGrease`** to your models. That's the no-brainer: trivial to enable, byte-identical,
+and it carries the biggest, broadest wins, including fast serialization of models with loaded
+relations. If you also queue or broadcast models with relations, or rely on `$touches`, add
+**`HasGreasedAcyclicSerialization`** too, unless your models are self-referential trees.
 :::
 
 **Legend** — Gain is the expected impact *on the workload the tier targets* (not a universal
@@ -25,7 +26,7 @@ Add a trait to your models. Nothing to configure, nothing app-wide.
 | Tier | Speeds up | Enable | Risk | Gain |
 | --- | --- | --- | --- | --- |
 | **Model** ([how](/guide/how-it-works)) | the whole model read/write path — hydration, casting, dates, serialization, dirty-check, m2m pivots | `use HasGrease;` | None | 🔥🔥🔥 |
-| **[Acyclic serialization](/guide/acyclic-serialization)** | `toArray` / queue / touch — drops the `debug_backtrace` recursion guard | `use HasGreasedAcyclicSerialization;` | You promise no self-referential graphs | 🔥🔥🔥 |
+| **[Acyclic serialization](/guide/acyclic-serialization)** | queue / broadcast / touch / push — drops the `debug_backtrace` recursion guard (`HasGrease` already makes `toArray`'s guard cheap) | `use HasGreasedAcyclicSerialization;` | You promise no self-referential graphs | 🔥🔥 |
 
 ## Add a trait — per model, à la carte
 
