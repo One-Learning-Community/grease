@@ -3,7 +3,7 @@
 Opt out of a tax almost every app pays for a problem almost no app has.
 
 ::: tip You may not need this trait for API responses
-Since the unreleased version after 0.9.2, `HasGrease` already serializes models with relations
+Since 0.9.3, `HasGrease` already serializes models with relations
 without the `debug_backtrace` guard. It keeps the guard's behavior with a much cheaper check, so
 cycles still stop safely and you don't have to promise anything. On a `with()` list endpoint,
 `HasGrease` alone now matches what this trait used to add.
