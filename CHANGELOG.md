@@ -6,6 +6,20 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **`HasGrease` now serializes models with loaded relations without Eloquent's `debug_backtrace`
+  guard, and without asking you to promise anything.** Eloquent guards every `toArray()` against
+  circular relations with a backtrace, two closure reflections and a hash. For `toArray()` that
+  guard only ever answers "is this object already being serialized?", so the serialization tier
+  now keeps that answer in a `WeakMap` instead. Cycles still terminate with the same output as
+  vanilla, including the memoized fallback on repeated re-entry. On a 50-row `with('author')`
+  feed, `toArray()` drops from 248 to 162 µs, and the endpoint gains about 9% in throughput
+  (Linux, 1 vCPU, FrankenPHP). That's what `HasGreasedAcyclicSerialization` used to be needed for.
+  The acyclic trait is now only worth adding for the queue, broadcast, `$touches` and `push()`
+  paths, which keep vanilla's guard. A model that overrides `withoutRecursion()`, including one
+  using the acyclic trait, keeps its own override.
+
 ## [0.9.2] - 2026-11-30
 
 ### Changed

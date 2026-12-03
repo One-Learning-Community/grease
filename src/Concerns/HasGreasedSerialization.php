@@ -3,6 +3,9 @@
 namespace Grease\Concerns;
 
 use Closure;
+use Illuminate\Database\Eloquent\Model;
+use ReflectionMethod;
+use WeakMap;
 
 /**
  * Tier 4 — date serialization round-trip elimination.
@@ -70,26 +73,90 @@ trait HasGreasedSerialization
      *
      * Byte-identical: `$this->relations === []` ⇒ `array_merge($this->attributesToArray(), [])`
      * ⇒ `attributesToArray()` (attribute keys are strings, so no `array_merge` reindexing). Any
-     * loaded relation defers to `parent::toArray()` — the guard stays intact exactly where a
-     * cycle is possible.
+     * loaded relation goes through {@see greaseGuardedToArray()} — a cheap guard with the same
+     * semantics as vanilla's, so it stays intact exactly where a cycle is possible.
      *
      * One subtlety: an appended accessor can lazily load a relation *as a side effect* of
      * `attributesToArray()` (a `kid_count` append that reads `$this->relations`). Vanilla runs
      * `relationsToArray()` *after* `attributesToArray()`, so such a relation still appears — and a
      * cycle becomes possible. So we compute attributes first and only skip the guard if `relations`
-     * is *still* empty afterwards; the moment anything got loaded we hand off to `parent::toArray()`.
+     * is *still* empty afterwards; the moment anything got loaded we hand off to the guarded path.
      */
     public function toArray()
     {
         if ($this->relations !== []) {
-            return parent::toArray();
+            return $this->greaseGuardedToArray();
         }
 
         $attributes = $this->attributesToArray();
 
         return $this->relations === []
             ? $attributes
-            : parent::toArray();
+            : $this->greaseGuardedToArray();
+    }
+
+    /**
+     * Models whose `toArray()` is currently running, mapped to `true` (running, fallback not yet
+     * computed) or the memoized fallback array. Keyed by the model object, like vanilla's own
+     * `$recursionCache`, so it adds no instance state (nothing leaks into `serialize()` or
+     * `get_object_vars()`) and a clone made mid-serialization starts clean.
+     *
+     * @var WeakMap<object, true|array<string, mixed>>|null
+     */
+    private static ?WeakMap $greaseToArrayRunning = null;
+
+    /**
+     * `toArray()` with a loaded relation, under a cheap re-entry guard instead of vanilla's
+     * `withoutRecursion()`.
+     *
+     * Vanilla's guard pays a `debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT, 2)`, two
+     * `ReflectionClosure`s, a `serialize()` and an `xxh128` hash on every call, then keys a
+     * per-object `WeakMap` by that hash. For `toArray()` the hash is constant per class: it is
+     * built from the call site (fixed, inside `Model::toArray`), the closure's called class (the
+     * model's own class) and the closure's captured variables (none). So the guard reduces to
+     * "is `toArray()` already running on this object?", which is all this keeps:
+     *
+     *   - first entry: mark the object, run `attributesToArray()` + `relationsToArray()`, and
+     *     always unmark in `finally` (vanilla clears its entry the same way);
+     *   - re-entry while running (a cycle): return the fallback `attributesToArray()`, computed on
+     *     the first re-entry and memoized for the rest of the outer call. Vanilla stores the
+     *     fallback's result over its callable on first use, so later re-entries get that array.
+     *
+     * Byte-identical to vanilla for acyclic and cyclic graphs alike, with no promise asked of the
+     * model (contrast {@see HasGreasedAcyclicSerialization}, which removes the guard outright). A
+     * class that overrides `withoutRecursion()` — that trait, or the app's own — keeps
+     * `parent::toArray()`, so its override is honored exactly as before. The other guarded methods
+     * (`push`, `touchOwners`, `getQueueableRelations`) keep vanilla's guard.
+     *
+     * @return array<string, mixed>
+     */
+    protected function greaseGuardedToArray(): array
+    {
+        if (static::$greaseBlueprint[static::class]['customRecursionGuard']
+            ??= (new ReflectionMethod($this, 'withoutRecursion'))->getDeclaringClass()->getName() !== Model::class) {
+            return parent::toArray();
+        }
+
+        $running = self::$greaseToArrayRunning ??= new WeakMap;
+
+        if ($running->offsetExists($this)) {
+            $fallback = $running[$this];
+
+            if ($fallback === true) {
+                $fallback = $this->attributesToArray();
+                $running[$this] = $fallback;
+            }
+
+            return $fallback;
+        }
+
+        $running[$this] = true;
+
+        try {
+            return array_merge($this->attributesToArray(), $this->relationsToArray());
+        } finally {
+            unset($running[$this]);
+        }
     }
 
     /**

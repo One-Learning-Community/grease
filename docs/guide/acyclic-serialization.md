@@ -2,6 +2,18 @@
 
 Opt out of a tax almost every app pays for a problem almost no app has.
 
+::: tip You may not need this trait for API responses
+Since the unreleased version after 0.9.2, `HasGrease` already serializes models with relations
+without the `debug_backtrace` guard. It keeps the guard's behavior with a much cheaper check, so
+cycles still stop safely and you don't have to promise anything. On a `with()` list endpoint,
+`HasGrease` alone now matches what this trait used to add.
+
+This trait is still worth adding if you push models with relations onto queues or broadcasts,
+save models that declare `$touches`, or use `push()`. Those paths keep Eloquent's guard unless
+you opt out here. The figures further down this page compare against vanilla's `toArray()`
+guard, from before `HasGrease` made it cheap.
+:::
+
 Eloquent wraps four methods in a circular-reference guard — and pays for it with a
 `debug_backtrace` on **every single call**:
 

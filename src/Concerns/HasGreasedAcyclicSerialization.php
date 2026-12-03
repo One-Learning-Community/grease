@@ -48,8 +48,11 @@ use Grease\GreasedModel;
  * Deliberately **not** bundled into {@see HasGrease}/{@see GreasedModel}: it is a promise
  * only you can make, so it is always an explicit, per-model opt-in (the `HasGreasedDecimalCasts`
  * precedent). It needs nothing else from Grease — it works standalone on a plain model — and
- * composes with `HasGrease` (whose relation-less `toArray()` short-circuit already avoids even
- * calling `withoutRecursion`; this covers every other shape).
+ * composes with `HasGrease`. Note that `HasGrease` alone already serializes without the
+ * `debug_backtrace`: it skips the guard on a relation-less `toArray()` and replaces it with a cheap
+ * per-object re-entry check when relations are loaded, with no promise asked. So on a `HasGrease`
+ * model this trait's remaining win is `getQueueableRelations()`, `touchOwners()` and `push()`. A
+ * model using this trait keeps `parent::toArray()`, so its `withoutRecursion()` override still runs.
  */
 trait HasGreasedAcyclicSerialization
 {
