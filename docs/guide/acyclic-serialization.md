@@ -2,16 +2,15 @@
 
 Opt out of a tax almost every app pays for a problem almost no app has.
 
-::: tip You may not need this trait for API responses
-Since 0.9.3, `HasGrease` already serializes models with relations
-without the `debug_backtrace` guard. It keeps the guard's behavior with a much cheaper check, so
-cycles still stop safely and you don't have to promise anything. On a `with()` list endpoint,
-`HasGrease` alone now matches what this trait used to add.
+::: tip Since 0.9.3, this trait does nothing for `toArray()` on a `HasGrease` model
+`HasGrease` already serializes models with relations without the `debug_backtrace` guard. It keeps
+the guard's behavior with a much cheaper check, so cycles still stop safely and you don't promise
+anything. On a `HasGrease` model, adding this trait changes `toArray()` time by between −1.5% and
++1.6%, which is noise.
 
-This trait is still worth adding if you push models with relations onto queues or broadcasts,
-save models that declare `$touches`, or use `push()`. Those paths keep Eloquent's guard unless
-you opt out here. The figures further down this page compare against vanilla's `toArray()`
-guard, from before `HasGrease` made it cheap.
+What's left is about 1 µs per call on three other paths: queueing or broadcasting a model,
+saving or deleting a model, and `push()`. See [What it's worth](#what-it-s-worth) for whether that
+matters to you.
 :::
 
 Eloquent wraps four methods in a circular-reference guard — and pays for it with a
@@ -21,7 +20,7 @@ Eloquent wraps four methods in a circular-reference guard — and pays for it wi
 | --- | --- |
 | `toArray()` | every serialization / `toJson()` — i.e. every API response |
 | `getQueueableRelations()` | every model with relations pushed to a queue or broadcast |
-| `touchOwners()` | every save of a model declaring `$touches` |
+| `touchOwners()` | every save that changes something, and every delete — with or without `$touches` |
 | `push()` | save-with-relations |
 
 The guard exists to survive a **self-referential object graph** — a model reachable from its
@@ -84,22 +83,36 @@ When unsure, don't add it. The guard stays, byte-identical and safe — you just
 
 ## What it's worth
 
-The saving is **~1,230 ns per relation-bearing model** — one `debug_backtrace` eliminated each.
-So the win tracks *how many models in a response carry relations*, not row count. Measured on
-Linux with opcache + JIT, on greased models (`benchmarks/acyclic_ab.php`):
+Each guarded call costs about 1 µs: one `debug_backtrace`, two closure reflections and a hash.
+The trait removes that. Whether 1 µs matters depends on what else the call does.
 
-| shape | greased `toArray` delta |
-| --- | --- |
-| `belongsTo` (one related model) | **−35%** |
-| deep, 3 levels nested | **−43.6%** |
-| `belongsToMany` (5, with pivot) | **−26.8%** |
-| **list of 100 rows, each with a relation** (the real API index shape) | **−36%** |
-| relation-less | ~0 — already short-circuited by [the serialization tier](/guide/serialization-helpers) |
-| one row with a 100-model child collection | ~0 — only the single parent paid the guard |
+We compared a `HasGrease` model with and without this trait, on Linux with opcache and JIT
+(`benchmarks/guarded_paths_ab.php`):
 
-The headline is the list: a 100-row `with()` response sheds ~130 µs of pure `debug_backtrace`,
-byte-identical. This is the broadest serialization win in Grease — it lands on **every `with()`
-list endpoint**, the most common API shape there is.
+| what you're doing | `HasGrease` | `HasGrease` + this trait |
+| --- | --- | --- |
+| `getQueueableRelations()` on one model with a `belongsTo` | 2.3 µs | 0.16 µs |
+| `getQueueableRelations()` on a 100-row collection, each with a `belongsTo` | 233 µs | 21 µs |
+| `push()` on a model and its relation, nothing dirty | 7.5 µs | 4.8 µs |
+| saving one changed model, no `$touches` | 28.2 µs | 26.3 µs |
+| `toArray()` on a 100-row `with()` list | 261 µs | 264 µs |
+
+Some notes on reading that table:
+
+- **Queues and broadcasts** call `getQueueableRelations()` once per model in the job's payload.
+  The guard is almost the whole cost of that call. Still, 1 µs per model is small next to
+  serializing the job and pushing it to Redis or SQS. It only adds up if you dispatch jobs that
+  carry large collections.
+- **Saves and deletes** call `touchOwners()` every time, even when the model has no `$touches`.
+  The save in the table ran on an in-memory SQLite database, so the 2 µs saved is about 7% of it.
+  On a real database the query takes much longer, and the saving shrinks to a percent or two.
+- **`push()`** saves a 36% share of a push where nothing changed. Most apps rarely call it.
+- **`toArray()`** shows no difference. `HasGrease` already handles it.
+
+So the trait is a small, honest win on write-heavy and queue-heavy code. It isn't a broad one.
+On a plain model without `HasGrease`, it also removes `toArray()`'s guard, which is worth 11–16%
+of a `toArray()` call there (`benchmarks/acyclic_ab.php`). But adding `HasGrease` does more for
+that model.
 
 ## Opt in
 

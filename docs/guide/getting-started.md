@@ -15,8 +15,8 @@ kind of waste — a stable fact Laravel recomputes per row, per render, per requ
 query. Take the ones whose hot paths you actually run; none are auto-discovered.
 
 **The no-brainer:** add `HasGrease` to your models. It's trivial, byte-identical, and carries the
-broadest wins. If you queue or broadcast models with relations, or rely on `$touches`, add
-`HasGreasedAcyclicSerialization` too, unless your models are self-referential trees.
+broadest wins. That covers serializing models with relations too, so most apps need nothing else
+on their models.
 
 👉 **See [Tiers at a Glance](/guide/tiers)** for the full menu — every tier with how to enable
 it, what (if anything) you're promising, and its expected gain.

@@ -13,7 +13,7 @@ use Grease\GreasedModel;
  *
  *   - `toArray()`               — every serialization / `toJson()` (the API-response tax)
  *   - `getQueueableRelations()` — every model with relations pushed to a queue or broadcast
- *   - `touchOwners()`           — every save of a model declaring `$touches`
+ *   - `touchOwners()`           — every dirty save and every delete, `$touches` or not
  *   - `push()`                  — save-with-relations
  *
  * A true cycle needs the *same object* reachable from itself — which ordinary eager loading
@@ -51,8 +51,15 @@ use Grease\GreasedModel;
  * composes with `HasGrease`. Note that `HasGrease` alone already serializes without the
  * `debug_backtrace`: it skips the guard on a relation-less `toArray()` and replaces it with a cheap
  * per-object re-entry check when relations are loaded, with no promise asked. So on a `HasGrease`
- * model this trait's remaining win is `getQueueableRelations()`, `touchOwners()` and `push()`. A
- * model using this trait keeps `parent::toArray()`, so its `withoutRecursion()` override still runs.
+ * model this trait's remaining win is `getQueueableRelations()`, `touchOwners()` and `push()`: about
+ * 1 µs per call (benchmarks/guarded_paths_ab.php), and nothing on `toArray()`. A model using this
+ * trait keeps `parent::toArray()`, so its `withoutRecursion()` override still runs.
+ *
+ * Why HasGrease doesn't cover those three itself (measured 2026-12-03, shelved): vanilla's guard key
+ * is constant per class and method there too, so the cheap guard would work. But it means three
+ * more public overrides on every greased model, and real packages define them — laravel-mongodb's
+ * `DocumentModel` has its own `push()` (an array `$push`) and `getQueueableRelations()`,
+ * laravel-enso's `UpdatesOnTouch` has `touchOwners()`. A ~1 µs win isn't worth those collisions.
  */
 trait HasGreasedAcyclicSerialization
 {

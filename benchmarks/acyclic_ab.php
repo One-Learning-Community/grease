@@ -5,12 +5,13 @@
  * guard (a `debug_backtrace` per call to toArray / getQueueableRelations / touchOwners / push)
  * for models that promise an acyclic graph.
  *
- * Reports toArray() across relation shapes, in two arms, because the win compounds:
- *   PLAIN    — vanilla Model vs +trait. The un-greased row is heavy (Carbon datetime etc.), so
- *              the fixed ~1.4µs guard removal is a smaller %.
- *   GREASED  — HasGrease vs HasGrease+trait. The REAL deploy: the model tiers already shrank the
- *              row, so removing the guard is a bigger share. Each model in the graph saves one
- *              debug_backtrace, so deeper graphs win more in absolute terms.
+ * Reports toArray() across relation shapes, in two arms:
+ *   PLAIN    — vanilla Model vs +trait. Removing the guard saves ~1.4–1.8µs per relation-bearing
+ *              model (−11 to −16% on Linux, 2026-12-03).
+ *   GREASED  — HasGrease vs HasGrease+trait. Since 0.9.3 HasGrease's own toArray() guard is a
+ *              cheap WeakMap check, so this arm reads ~0 (−1.5% to +1.6%, noise). The trait's
+ *              remaining win on greased models is the other three paths — see
+ *              benchmarks/guarded_paths_ab.php.
  *
  * Correctness is driver- and shape-independent and proven byte-identical in
  * HasGreasedAcyclicSerializationParityTest; this only measures the win. (A cyclic graph is the
