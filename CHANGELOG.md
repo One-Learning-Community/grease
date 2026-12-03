@@ -6,6 +6,17 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The acyclic-serialization docs now match 0.9.3.** On a `HasGrease` model,
+  `HasGreasedAcyclicSerialization` no longer speeds up `toArray()` (re-measured: −1.5% to +1.6%,
+  noise), so the old "−36% on a `with()` list" figure is gone. What it still saves is about 1 µs
+  per call on queueing, saving, deleting and `push()`. The page has the new figures, and a new
+  `benchmarks/guarded_paths_ab.php` to reproduce them. The getting-started and tiers pages no
+  longer tell everyone to add the trait. It now sits with the narrow, per-model tiers.
+- The docs also corrected where `touchOwners()` runs. It runs on every save that changes something
+  and every delete, not only on models with `$touches`.
+
 ## [0.9.3] - 2026-12-03
 
 ### Changed

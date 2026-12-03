@@ -123,6 +123,8 @@ because `decimal` usually means money. Two things to know if you reach for it:
 This trait drops Eloquent's circular-reference guard from `toArray`/`getQueueableRelations`/
 `touchOwners`/`push` — [the only Grease tier that asks something of you in return](/guide/acyclic-serialization):
 
+- **On a `HasGrease` model it's a small win.** `HasGrease` already handles `toArray()`. The trait
+  saves about 1 µs per queued model, save, delete or `push()`.
 - **It is byte-identical for acyclic data.** The guard only ever changes output when a method
   re-enters the *same object* — a cycle. With no cycle it is pure overhead, so removing it returns
   exactly what vanilla returns.
