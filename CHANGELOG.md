@@ -6,31 +6,6 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
-## [0.9.4] - 2026-12-03
-
-### Fixed
-
-- **Appends no longer run twice when one of them lazy-loads a relation.** This bug predates 0.9.3: it
-  came from the relation-less `toArray()` shortcut. That shortcut computed attributes, saw a relation
-  appear, and computed them again inside the guard. Every append before the lazy-loading one ran twice,
-  so an uncached count query ran twice, and an append that checked `relationLoaded()` saw `true` where
-  vanilla sees `false`. `toArray()` now follows vanilla's order exactly: mark the model as running,
-  compute attributes once, then relations. The cheaper guard from 0.9.3 is what makes the shortcut
-  unnecessary. A relation-less `get()->toArray()` is still about 18% faster than vanilla (it was 21%).
-- **Models that customize the recursion guard's internals keep vanilla's path.** 0.9.3 only checked for
-  a `withoutRecursion()` override. A model overriding `getRecursionCache()` (for example, a
-  per-coroutine map), the stack get/set/clear helpers, or redeclaring `$recursionCache` now keeps
-  `parent::toArray()` too. If a future Laravel renames one of those, models keep vanilla's path
-  instead of failing.
-- **Edge cases that now match vanilla exactly.** These all need columns named with integers:
-  - A memoized cycle fallback that happens to be a callable array is called on later re-entries, as
-    vanilla's `is_callable()` check does. That check now runs from `Model`'s scope, like vanilla's.
-  - A fallback that returns `true` is no longer mistaken for "not computed yet".
-  - Integer attribute keys are renumbered by `array_merge()` even with no relations loaded.
-
-Found by an independent review of 0.9.3 and a second review of the fix. Every reproduction is now in
-`HasGreasedToArrayRecursionParityTest`, which also checks each guard customization separately.
-
 ## [0.9.3] - 2026-12-03
 
 ### Changed
@@ -39,13 +14,31 @@ Found by an independent review of 0.9.3 and a second review of the fix. Every re
   guard, and without asking you to promise anything.** Eloquent guards every `toArray()` against
   circular relations with a backtrace, two closure reflections and a hash. For `toArray()` that
   guard only ever answers "is this object already being serialized?", so the serialization tier
-  now keeps that answer in a `WeakMap` instead. Cycles still terminate with the same output as
-  vanilla, including the memoized fallback on repeated re-entry. On a 50-row `with('author')`
-  feed, `toArray()` drops from 248 to 162 µs, and the endpoint gains about 9% in throughput
-  (Linux, 1 vCPU, FrankenPHP). That's what `HasGreasedAcyclicSerialization` used to be needed for.
-  The acyclic trait is now only worth adding for the queue, broadcast, `$touches` and `push()`
-  paths, which keep vanilla's guard. A model that overrides `withoutRecursion()`, including one
-  using the acyclic trait, keeps its own override.
+  now keeps that answer in a `WeakMap` instead. `toArray()` follows vanilla's order exactly: mark
+  the model as running, compute attributes once, then relations. Cycles stop with the same output as
+  vanilla, including how the fallback is memoized and re-checked on repeated re-entry.
+  - On a 50-row `with('author')` feed, `toArray()` drops from 248 to 162 µs, and the endpoint gains
+    about 9% in throughput (Linux, 1 vCPU, FrankenPHP).
+  - That's what `HasGreasedAcyclicSerialization` used to be needed for. The acyclic trait is now
+    only worth adding for the queue, broadcast, `$touches` and `push()` paths, which keep vanilla's
+    guard.
+  - A model that customizes any part of vanilla's guard — `withoutRecursion()` (including the
+    acyclic trait), `getRecursionCache()` (say, a per-coroutine map), the stack get/set/clear
+    helpers, or a redeclared `$recursionCache` — keeps `parent::toArray()`, so its customization
+    still runs.
+  - A relation-less `get()->toArray()` is about 18% faster than vanilla. It was 21% with the old
+    relation-less shortcut, which this replaces (see below).
+
+### Fixed
+
+- **Appends no longer run twice when one of them lazy-loads a relation.** The relation-less
+  `toArray()` shortcut in earlier versions computed attributes, saw a relation appear, then computed
+  them again inside the guard. Every append before the lazy-loading one ran twice, so an uncached
+  count query ran twice, and an append that checked `relationLoaded()` saw `true` where vanilla sees
+  `false`. The new guard follows vanilla's order, so attributes are computed once.
+
+This release was reviewed independently twice before publishing. Every case the reviews found is a
+test in `HasGreasedToArrayRecursionParityTest`, which also checks each guard customization separately.
 
 ## [0.9.2] - 2026-11-30
 
@@ -674,8 +667,7 @@ dirty-check.
 - PHP 8.2+
 - Laravel 12 / 13
 
-[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.4...HEAD
-[0.9.4]: https://github.com/One-Learning-Community/grease/compare/v0.9.3...v0.9.4
+[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.3...HEAD
 [0.9.3]: https://github.com/One-Learning-Community/grease/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/One-Learning-Community/grease/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/One-Learning-Community/grease/compare/v0.9.0...v0.9.1
