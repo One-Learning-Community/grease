@@ -4,7 +4,10 @@ namespace Grease\Concerns;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use ReflectionException;
 use ReflectionMethod;
+use ReflectionProperty;
+use stdClass;
 use WeakMap;
 
 /**
@@ -60,102 +63,117 @@ trait HasGreasedSerialization
     ];
 
     /**
-     * Skip the circular-recursion guard on a relation-less `toArray()`.
+     * `toArray()` under a cheap re-entry guard instead of vanilla's `withoutRecursion()`.
      *
-     * Vanilla wraps `toArray()` in `withoutRecursion()`, which runs a
-     * `debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT, 2)` + an `Onceable` trace hash +
-     * `WeakMap` churn on *every* call — the guard that stops a circular relation
-     * (`A->load(B)->load(A)`) from recursing forever in `relationsToArray()`. With **no
-     * relations loaded** there is nothing to recurse into: `relationsToArray()` is `[]`, so
-     * `toArray()` is exactly `attributesToArray()`, and the whole guard is dead weight. On a
-     * relation-less collection (`User::limit(100)->get()->toArray()` — no `with()`) that
-     * backtrace is ~13% of the serialize profile.
+     * Vanilla wraps `toArray()` in `withoutRecursion()`, which pays a
+     * `debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT, 2)`, two `ReflectionClosure`s, a
+     * `serialize()` and an `xxh128` hash on every call, then keys a per-object `WeakMap` by that
+     * hash. For `toArray()` the hash is constant per class: it is built from the call site (fixed,
+     * inside `Model::toArray`), the closure's called class (the model's own class) and the
+     * closure's captured variables (none). So the guard reduces to "is `toArray()` already running
+     * on this object?", which is all this keeps, in vanilla's exact order:
      *
-     * Byte-identical: `$this->relations === []` ⇒ `array_merge($this->attributesToArray(), [])`
-     * ⇒ `attributesToArray()` (attribute keys are strings, so no `array_merge` reindexing). Any
-     * loaded relation goes through {@see greaseGuardedToArray()} — a cheap guard with the same
-     * semantics as vanilla's, so it stays intact exactly where a cycle is possible.
-     *
-     * One subtlety: an appended accessor can lazily load a relation *as a side effect* of
-     * `attributesToArray()` (a `kid_count` append that reads `$this->relations`). Vanilla runs
-     * `relationsToArray()` *after* `attributesToArray()`, so such a relation still appears — and a
-     * cycle becomes possible. So we compute attributes first and only skip the guard if `relations`
-     * is *still* empty afterwards; the moment anything got loaded we hand off to the guarded path.
-     */
-    public function toArray()
-    {
-        if ($this->relations !== []) {
-            return $this->greaseGuardedToArray();
-        }
-
-        $attributes = $this->attributesToArray();
-
-        return $this->relations === []
-            ? $attributes
-            : $this->greaseGuardedToArray();
-    }
-
-    /**
-     * Models whose `toArray()` is currently running, mapped to `true` (running, fallback not yet
-     * computed) or the memoized fallback array. Keyed by the model object, like vanilla's own
-     * `$recursionCache`, so it adds no instance state (nothing leaks into `serialize()` or
-     * `get_object_vars()`) and a clone made mid-serialization starts clean.
-     *
-     * @var WeakMap<object, true|array<string, mixed>>|null
-     */
-    private static ?WeakMap $greaseToArrayRunning = null;
-
-    /**
-     * `toArray()` with a loaded relation, under a cheap re-entry guard instead of vanilla's
-     * `withoutRecursion()`.
-     *
-     * Vanilla's guard pays a `debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT, 2)`, two
-     * `ReflectionClosure`s, a `serialize()` and an `xxh128` hash on every call, then keys a
-     * per-object `WeakMap` by that hash. For `toArray()` the hash is constant per class: it is
-     * built from the call site (fixed, inside `Model::toArray`), the closure's called class (the
-     * model's own class) and the closure's captured variables (none). So the guard reduces to
-     * "is `toArray()` already running on this object?", which is all this keeps:
-     *
-     *   - first entry: mark the object, run `attributesToArray()` + `relationsToArray()`, and
-     *     always unmark in `finally` (vanilla clears its entry the same way);
-     *   - re-entry while running (a cycle): return the fallback `attributesToArray()`, computed on
-     *     the first re-entry and memoized for the rest of the outer call. Vanilla stores the
-     *     fallback's result over its callable on first use, so later re-entries get that array.
+     *   - first entry: mark the object, compute `attributesToArray()` once, then
+     *     `relationsToArray()`, merge, and always unmark in `finally` (vanilla clears its entry
+     *     the same way). Marking first matters: an append that lazy-loads a relation runs while
+     *     the object is already marked, exactly as in vanilla, and attributes are never computed
+     *     twice;
+     *   - re-entry while running (a cycle): return the fallback, mirroring vanilla's stack value.
+     *     It starts as "call `attributesToArray()`"; the first re-entry calls it and stores the
+     *     result, and any later re-entry gets the stored value — calling it first if it happens to
+     *     be callable, as vanilla's `is_callable()` check does.
      *
      * Byte-identical to vanilla for acyclic and cyclic graphs alike, with no promise asked of the
      * model (contrast {@see HasGreasedAcyclicSerialization}, which removes the guard outright). A
-     * class that overrides `withoutRecursion()` — that trait, or the app's own — keeps
-     * `parent::toArray()`, so its override is honored exactly as before. The other guarded methods
+     * class that customizes any part of vanilla's guard (see {@see greaseCustomizesRecursionGuard()})
+     * keeps `parent::toArray()`, so its customization is honored. The other guarded methods
      * (`push`, `touchOwners`, `getQueueableRelations`) keep vanilla's guard.
-     *
-     * @return array<string, mixed>
      */
-    protected function greaseGuardedToArray(): array
+    public function toArray()
     {
-        if (static::$greaseBlueprint[static::class]['customRecursionGuard']
-            ??= (new ReflectionMethod($this, 'withoutRecursion'))->getDeclaringClass()->getName() !== Model::class) {
+        if (static::$greaseBlueprint[static::class]['customRecursionGuard'] ??= $this->greaseCustomizesRecursionGuard()) {
             return parent::toArray();
         }
 
         $running = self::$greaseToArrayRunning ??= new WeakMap;
+        $pending = self::$greaseFallbackPending ??= new stdClass;
 
         if ($running->offsetExists($this)) {
             $fallback = $running[$this];
 
-            if ($fallback === true) {
+            if ($fallback === $pending) {
+                // Vanilla's first re-entry calls its fallback closure, fn () => $this->attributesToArray().
                 $fallback = $this->attributesToArray();
+                $running[$this] = $fallback;
+
+                return $fallback;
+            }
+
+            // Later re-entries re-check the stored value with is_callable() and call it if so, from
+            // Model's scope as vanilla's trait method does, so visibility matches too.
+            self::$greaseResolveFallback ??= Closure::bind(
+                static fn (mixed $value): array => is_callable($value) ? [true, call_user_func($value)] : [false, $value],
+                null,
+                Model::class,
+            );
+
+            [$called, $fallback] = (self::$greaseResolveFallback)($fallback);
+
+            if ($called) {
                 $running[$this] = $fallback;
             }
 
             return $fallback;
         }
 
-        $running[$this] = true;
+        $running[$this] = $pending;
 
         try {
             return array_merge($this->attributesToArray(), $this->relationsToArray());
         } finally {
             unset($running[$this]);
+        }
+    }
+
+    /**
+     * Models whose `toArray()` is currently running, mapped to {@see $greaseFallbackPending}
+     * (running, fallback not yet computed) or the memoized fallback. Keyed by the model object,
+     * like vanilla's own `$recursionCache`, so it adds no instance state (nothing leaks into
+     * `serialize()` or `get_object_vars()`) and a clone made mid-serialization starts clean.
+     *
+     * @var WeakMap<object, mixed>|null
+     */
+    private static ?WeakMap $greaseToArrayRunning = null;
+
+    /**
+     * Marks "fallback not computed yet". A private object, so no value a model's attributes or a
+     * fallback callable can produce is ever mistaken for it (a plain `true` could be).
+     */
+    private static ?stdClass $greaseFallbackPending = null;
+
+    /** @var (Closure(mixed): array{0: bool, 1: mixed})|null resolves a stored fallback in Model's scope */
+    private static ?Closure $greaseResolveFallback = null;
+
+    /**
+     * Whether this class customizes any part of vanilla's recursion guard: `withoutRecursion()`
+     * itself (e.g. {@see HasGreasedAcyclicSerialization}), the cache helpers it calls
+     * (`getRecursionCache()` — say, a per-coroutine map — and the stack get/set/clear methods), or
+     * a redeclared `$recursionCache`. Any of those means the app relies on the guard's internals,
+     * so the class keeps vanilla's path. If a future Laravel renames or removes one of them, the
+     * class also keeps vanilla's path rather than failing.
+     */
+    private function greaseCustomizesRecursionGuard(): bool
+    {
+        try {
+            foreach (['withoutRecursion', 'getRecursionCache', 'getRecursiveCallStack', 'setRecursiveCallValue', 'clearRecursiveCallValue'] as $method) {
+                if ((new ReflectionMethod($this, $method))->getDeclaringClass()->getName() !== Model::class) {
+                    return true;
+                }
+            }
+
+            return (new ReflectionProperty($this, 'recursionCache'))->getDeclaringClass()->getName() !== Model::class;
+        } catch (ReflectionException) {
+            return true;
         }
     }
 
