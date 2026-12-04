@@ -118,6 +118,19 @@ because `decimal` usually means money. Two things to know if you reach for it:
   does nothing for a model with no `decimal` casts — it's a narrow tier for decimal-dense financial
   models, not a default.
 
+### The fast-date-JSON trait (`HasGreasedCarbon`) changes the date class
+
+With [`HasGreasedCarbon`](/guide/carbon), dates read from the model are a `Grease\Support\GreasedCarbon`,
+a subclass of `Illuminate\Support\Carbon`. Their JSON is byte-identical, and `instanceof` checks and
+type hints still pass. Two things can notice the difference:
+
+- **Exact-class checks**, like `get_class($date) === Carbon::class`.
+- **`serialize()`d dates** in the cache or in queued job properties. The payload names
+  `GreasedCarbon`, so it needs Grease installed to read back.
+
+If your app swaps Laravel's date class (`Date::use()`, `Date::useCallable()`, `Date::useFactory()`),
+the trait stands aside and you get your configured class. Immutable date casts aren't sped up.
+
 ### The acyclic-serialization trait (`HasGreasedAcyclicSerialization`) has one real responsibility
 
 This trait drops Eloquent's circular-reference guard from `toArray`/`getQueueableRelations`/

@@ -6,6 +6,21 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`HasGreasedCarbon`, an opt-in trait that makes dates fast in hand-built responses.** A
+  `JsonResource` that lists its fields (`'created_at' => $this->created_at`) never goes through the
+  model's `toArray()`, so `HasGrease` barely helped it. Most of its time went into Carbon's
+  `toJSON()`, which uses `isoFormat()` and costs about 5 µs per date. With the trait, date
+  attributes come back as `Grease\Support\GreasedCarbon`, a subclass of `Illuminate\Support\Carbon`
+  that writes the same JSON string with one `format()` call. In the Chirper benchmark, a
+  hand-built resource for 50 rows with 4 dates each went from 296 to 598 req/s (JIT off) and from
+  380 to 712 req/s (JIT on), with identical output and no change to the resource. The JSON matches
+  Carbon byte for byte. Year 0, years outside 1–9999 and `toISOString(true)` defer to Carbon, and
+  `serializeUsing()` and per-instance JSON settings still apply. The trait stands aside when the
+  app has swapped Laravel's date class. It's opt-in because the date's class changes, which
+  exact-class checks and `serialize()`d dates can notice. See the new "Fast Date JSON" page.
+
 ### Changed
 
 - **The acyclic-serialization docs now match 0.9.3.** On a `HasGrease` model,
