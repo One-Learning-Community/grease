@@ -16,6 +16,17 @@ All notable changes to `grease` are documented here. The format is based on
   longer tell everyone to add the trait. It now sits with the narrow, per-model tiers.
 - The docs also corrected where `touchOwners()` runs. It runs on every save that changes something
   and every delete, not only on models with `$touches`.
+- **The acyclic trait's safety notes were incomplete.** They said plain eager loading can't create
+  a cycle. But a `chaperone()` or `inverse()` relation does: each child points back at the very
+  parent that loaded it. With the trait on both models, serializing, queueing or pushing them
+  overflows the stack. With the trait on one side, the output quietly differs from vanilla. The
+  docs now list both sides of those relations under "leave it off". They also explain that the
+  guard catches any re-entry, not only relation cycles. An accessor or model event that calls back
+  into the same model counts too.
+- `HasGreasedAcyclicSerializationParityTest` now also covers `push()`, `save()`, `delete()` and
+  `touch()` (SQL and rows), graphs that reach the same model twice, and every way of composing the
+  trait with `HasGrease`. It also checks that each composition really runs without a guard. The
+  old check for that defined its own `withoutRecursion()`, so it never ran the trait's.
 
 ## [0.9.3] - 2026-12-03
 

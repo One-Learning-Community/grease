@@ -125,14 +125,16 @@ This trait drops Eloquent's circular-reference guard from `toArray`/`getQueueabl
 
 - **On a `HasGrease` model it's a small win.** `HasGrease` already handles `toArray()`. The trait
   saves about 1 µs per queued model, save, delete or `push()`.
-- **It is byte-identical for acyclic data.** The guard only ever changes output when a method
-  re-enters the *same object* — a cycle. With no cycle it is pure overhead, so removing it returns
-  exactly what vanilla returns.
+- **It is byte-identical as long as nothing re-enters.** The guard only matters when one of those
+  methods is called on an object while the same call is already running on it. A relation cycle
+  is the usual cause. An accessor or model event that calls back into the same model is another.
+  Without re-entry the guard is pure overhead, so removing it returns exactly what vanilla returns.
 - **A cyclic graph is unsupported and will recurse until the stack overflows.** There is no guard
-  left to break the loop — that is the entire point of the opt-in. Leave it **off** self-referential
-  tree models (adjacency lists with `parent`+`children` eager-loaded), polymorphic graphs that can
-  point back, or anywhere you wire relations into a loop by hand. When unsure, don't add it; the
-  guard stays, byte-identical and safe.
+  left to break the loop — that is the entire point of the opt-in. Leave it **off** both sides of a
+  `chaperone()`/`inverse()` relation (they exist to make a cycle), self-referential tree models
+  (adjacency lists with `parent`+`children` eager-loaded), polymorphic graphs that can point back,
+  and anywhere you wire relations into a loop by hand. When unsure, don't add it; the guard stays,
+  byte-identical and safe.
 
 ## The foundation tiers (container, request, config, router & view index)
 

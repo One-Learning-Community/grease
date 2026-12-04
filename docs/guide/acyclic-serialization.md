@@ -24,13 +24,20 @@ Eloquent wraps four methods in a circular-reference guard — and pays for it wi
 | `push()` | save-with-relations |
 
 The guard exists to survive a **self-referential object graph** — a model reachable from its
-own loaded relations, which would otherwise recurse forever. But a true cycle needs the *same
-object* reachable from itself, and ordinary eager loading can't produce that:
+own loaded relations, which would otherwise recurse forever. A true cycle needs the *same
+object* reachable from itself. Plain eager loading doesn't do that:
 `User::with('posts.user')` gives you a *fresh* `User` per post, not the original object back.
-You essentially only reach a cycle with self-referential **tree models** (an adjacency-list
-`Category` with both `parent` and `children` eager-loaded) or relations wired into a loop by
-hand. So the flat-graph majority runs a `debug_backtrace` on every serialize, every queue,
-every touch — to protect against a shape they don't have.
+
+You get a cycle in three ways:
+
+- **`chaperone()` / `inverse()`** on a relation. These exist to make a cycle: each child's
+  parent relation is set to the very parent object that loaded it.
+- Self-referential **tree models**, like an adjacency-list `Category` with both `parent` and
+  `children` eager-loaded.
+- Relations you wire into a loop by hand with `setRelation()`.
+
+Most apps have none of these on most models. Those models run a `debug_backtrace` on every
+serialize, queue, save and delete, to protect against a shape they don't have.
 
 This trait lets a model say so:
 
@@ -59,12 +66,25 @@ One override, the tax gone from all four paths at once.
 
 ## Byte-identical — for acyclic data
 
-The guard only ever changes output when one of those methods **re-enters the same object** —
-that is, when a cycle exists. With no cycle it is pure overhead, so skipping it returns exactly
-what vanilla returns. `HasGreasedAcyclicSerializationParityTest` proves it byte-for-byte against
-vanilla across relation-less, `belongsTo`, `hasMany`, deep-nested, `belongsToMany`-with-pivot,
-hidden, and null-relation shapes — for both `toArray()` and `getQueueableRelations()`, on a plain
-model, a `HasGrease` model, and the two composed.
+The guard only changes anything when one of the four methods is called on an object **while
+that same call is already running on it**. A relation cycle is the usual way that happens. It
+can also happen if an accessor calls `$this->toArray()`, or a `saved` listener calls
+`$model->push()` on the model being pushed. The guard cuts those short too. Without it, they
+behave differently or loop forever.
+
+Reaching the same object twice is fine, as long as each visit finishes before the next one
+starts. That covers a model shared by two relations, or the same model twice in a collection.
+
+So if none of your models re-enter these methods, the trait returns exactly what vanilla
+returns. `HasGreasedAcyclicSerializationParityTest` checks that byte for byte against vanilla:
+
+- `toArray()` and `getQueueableRelations()` across relation-less, `belongsTo`, `hasMany`,
+  deep-nested, `belongsToMany`-with-pivot, hidden and null-relation shapes.
+- `toJson()` and `getQueueableRelations()` on graphs that reach the same object more than once.
+- `push()`, `save()`, `delete()` and `touch()`, comparing the SQL and the rows afterwards, with
+  and without `$touches`.
+- The trait alone on a plain model, with `HasGrease` in either order, and spread across a parent
+  class and a subclass.
 
 ## The one responsibility you take on
 
@@ -75,9 +95,16 @@ itself.
 
 Leave it **off** for:
 
+- models with a `chaperone()` or `inverse()` relation, **and** the models on the other side of it,
 - self-referential **tree models** — adjacency lists with `parent` + `children` eager-loaded,
 - **polymorphic** graphs that can point back at an ancestor,
-- anything where you `setRelation()` models into each other by hand.
+- anything where you `setRelation()` models into each other by hand,
+- models whose accessors or model events call `toArray()`, `push()` or `touchOwners()` on the
+  same model that's already being handled.
+
+If only some models in a cycle use the trait, you may not get a crash. A model without the trait
+still stops the loop, but one level later than vanilla would. So the output quietly differs
+instead, for example a post serialized again inside its own comment.
 
 When unsure, don't add it. The guard stays, byte-identical and safe — you just keep paying for it.
 
@@ -86,8 +113,9 @@ When unsure, don't add it. The guard stays, byte-identical and safe — you just
 Each guarded call costs about 1 µs: one `debug_backtrace`, two closure reflections and a hash.
 The trait removes that. Whether 1 µs matters depends on what else the call does.
 
-We compared a `HasGrease` model with and without this trait, on Linux with opcache and JIT
-(`benchmarks/guarded_paths_ab.php`):
+We compared a `HasGrease` model with and without this trait, on Linux with opcache and JIT. The
+`toArray()` row comes from `benchmarks/acyclic_ab.php`. The other rows come from
+`benchmarks/guarded_paths_ab.php`.
 
 | what you're doing | `HasGrease` | `HasGrease` + this trait |
 | --- | --- | --- |
