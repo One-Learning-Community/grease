@@ -73,9 +73,14 @@ comes back as the same class vanilla returns:
 - `DateTime` and `Carbon` values you assigned yourself.
 - Strings that don't match the model's date format.
 
+That last group includes two common column types: microsecond columns (MySQL `datetime(6)`,
+Postgres `timestamp(6)`) and Postgres `timestamptz`, which returns an offset. Their dates come back
+as plain Carbon, so their JSON isn't sped up. Reading them costs no more than vanilla.
+`date` casts on a real `DATE` column store `Y-m-d`, so they aren't sped up either.
+
 `HasGreasedCarbonParityTest` checks all of this against vanilla Carbon. The core of it is 60,000
-random dates across the whole 0–9999 range, seven timezones (including ±14 hours and a 45-minute
-offset) and random microseconds, plus the edge years above.
+random dates across the whole 0–9999 range, seven timezones (from −11 to +14 hours, including the
+45-minute Chatham offset) and random microseconds, plus the edge years above.
 
 ## Why it's opt-in
 
@@ -86,24 +91,46 @@ The one visible difference is the class. `$post->created_at` is a `GreasedCarbon
 - Type hints for any of those still accept it.
 - PHPUnit's date comparisons compare the instant, not the class.
 
-It can show up in two places:
+It can show up in three places:
 
-- **Exact-class checks**, like `get_class($date) === Carbon::class`. These are rare.
+- **Exact-class checks**, like `get_class($date) === Carbon::class`. These are rare in app code.
 - **`serialize()`d payloads**, like a date stored in the cache or in a queued job's properties.
   The payload names the class, so reading it back needs Grease installed. If you remove Grease
   later, clear those payloads first.
+- **Class allow-lists for unserializing.** If your cache config lists the classes it may
+  unserialize (`serializable_classes`), add `Grease\Support\GreasedCarbon` next to
+  `Illuminate\Support\Carbon`. Otherwise a cached date comes back as `__PHP_Incomplete_Class`.
 
-It also stays out of the way if your app has changed Laravel's date class. With `Date::use()`,
-`Date::useCallable()` or `Date::useFactory()` in place, the trait does nothing and you get exactly
-the dates you configured. It checks this on every read, so a change made at runtime (in a test,
-say) is respected.
+Livewire is one package that does check the exact class, when it stores a date in a component's
+public property. The trait handles that for you. When Livewire is installed, it registers a small
+synthesizer that stores a `GreasedCarbon` exactly as Livewire stores a plain Carbon. The snapshot
+and its checksum are byte-identical to vanilla, and the property comes back as a plain Carbon on
+the next request, as it does in vanilla.
+
+It also stays out of the way if your app has changed how Laravel builds dates. That covers
+`Date::use()`, `Date::useCallable()` and `Date::useFactory()`, and also swapping or mocking the
+`Date` facade (`Date::swap()`, `Date::shouldReceive()`) or rebinding the `date` service. In all of
+those cases the trait does nothing, and you get exactly the dates you configured. It checks this on
+every read, so a change made at runtime (in a test, say) is respected.
 
 `immutable_datetime` and `immutable_date` casts aren't sped up. Laravel converts those with
 `toImmutable()`, which builds a plain `CarbonImmutable`.
 
 ## What it's worth
 
-We measured a feed endpoint in a Chirper app: 50 chirps per page, each with its author and four
+First, the cost of each piece on its own. These come from `benchmarks/carbon_ab.php`, on Linux
+with opcache and JIT. The script checks that both sides produce the same output before timing them.
+
+| What we timed | Vanilla | With the trait |
+| --- | --- | --- |
+| `toJSON()` on one date | 5.6 µs | 0.25 µs |
+| Reading a date stored in the model's format | 1.1 µs | 1.0 µs |
+| Reading a microsecond or `timestamptz` date (not sped up) | 2.2 µs | 2.1 µs |
+| Reading a `Y-m-d` date (not sped up) | 0.93 µs | 0.93 µs |
+| A hand-built resource: 50 rows, four dates each, read and `json_encode`d | 1.51 ms | 0.42 ms |
+
+Then a whole endpoint. We measured a feed in a Chirper app (a separate demo app, not part of this
+repository): 50 chirps per page, each with its author and four
 dates in total. Everything ran on one CPU under FrankenPHP with Octane, driven by `ab` with 4
 concurrent connections. All variants returned identical JSON.
 
@@ -116,8 +143,10 @@ So a hand-built resource goes from barely helped by `HasGrease` to about twice a
 vanilla, without changing the resource.
 
 For endpoints that already serialize through the model (returning models directly, or a resource
-calling `parent::toArray()`), the trait changes nothing measurable. Those never create Carbon
-objects for their dates.
+calling `parent::toArray()`), the trait changes nothing measurable when `HasGrease` is also on the
+model. `HasGrease` serializes those dates without creating Carbon objects. Without `HasGrease`, or
+with a custom `serializeDate()`, the model's `toArray()` does build the dates, and the trait makes
+their JSON faster there too.
 
 ## When to use the helpers instead
 

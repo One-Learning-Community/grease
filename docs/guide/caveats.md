@@ -126,10 +126,16 @@ type hints still pass. Two things can notice the difference:
 
 - **Exact-class checks**, like `get_class($date) === Carbon::class`.
 - **`serialize()`d dates** in the cache or in queued job properties. The payload names
-  `GreasedCarbon`, so it needs Grease installed to read back.
+  `GreasedCarbon`, so it needs Grease installed to read back. If your cache lists the classes it
+  may unserialize (`serializable_classes`), add `Grease\Support\GreasedCarbon` to that list.
 
-If your app swaps Laravel's date class (`Date::use()`, `Date::useCallable()`, `Date::useFactory()`),
-the trait stands aside and you get your configured class. Immutable date casts aren't sped up.
+Livewire checks the exact class when it stores a date in a public property. The trait registers a
+synthesizer for it automatically, so Livewire snapshots stay byte-identical to vanilla.
+
+If your app changes how Laravel builds dates (`Date::use()`, `Date::useCallable()`,
+`Date::useFactory()`, or a swapped or mocked `Date` facade), the trait stands aside and you get your
+configured class. Immutable date casts aren't sped up, and neither are dates stored with microseconds,
+an offset (Postgres `timestamptz`) or as a bare `Y-m-d`.
 
 ### The acyclic-serialization trait (`HasGreasedAcyclicSerialization`) has one real responsibility
 

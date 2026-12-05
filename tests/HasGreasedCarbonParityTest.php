@@ -3,13 +3,16 @@
 namespace Grease\Tests;
 
 use Carbon\CarbonImmutable;
+use Carbon\Factory;
 use DateTimeImmutable;
 use Grease\Concerns\HasGrease;
 use Grease\Concerns\HasGreasedCarbon;
 use Grease\Support\GreasedCarbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\DateFactory;
 use Illuminate\Support\Facades\Date;
+use Throwable;
 
 /**
  * {@see HasGreasedCarbon} hands back {@see GreasedCarbon} for stored date strings, and
@@ -142,6 +145,9 @@ class HasGreasedCarbonParityTest extends TestCase
             'Carbon' => Carbon::create(2026, 1, 2, 3, 4, 5),
             'DateTimeImmutable' => new DateTimeImmutable('2026-01-02 03:04:05.123456', new \DateTimeZone('Asia/Kolkata')),
             'other string' => '2nd January 2026 3pm',
+            'microseconds (datetime(6))' => '2026-01-02 03:04:05.123456',
+            'offset (Postgres timestamptz)' => '2026-01-02 03:04:05+00',
+            'half-hour offset' => '2026-01-02 03:04:05+05:30',
         ];
 
         foreach ($inputs as $label => $input) {
@@ -151,6 +157,63 @@ class HasGreasedCarbonParityTest extends TestCase
             $this->assertSame(get_class($expected), get_class($actual), $label);
             $this->assertSame($expected->format('Y-m-d H:i:s.u e'), $actual->format('Y-m-d H:i:s.u e'), $label);
         }
+    }
+
+    /** A string neither branch can parse fails exactly as vanilla fails. */
+    public function test_unparseable_string_throws_like_vanilla(): void
+    {
+        $outcome = function (object $model): string {
+            try {
+                return 'returned '.get_class($model->pubAsDateTime('not a date'));
+            } catch (Throwable $e) {
+                return get_class($e).': '.$e->getMessage();
+            }
+        };
+
+        $this->assertSame($outcome(new VanillaCarbonModel), $outcome(new GreasedCarbonModel));
+    }
+
+    /** A Carbon factory set with Date::useFactory() is honored, as in vanilla. */
+    public function test_custom_date_factory_is_left_alone(): void
+    {
+        $row = ['id' => 1, 'created_at' => '2026-01-02 03:04:05'];
+
+        Date::useFactory(new Factory([], CarbonImmutable::class));
+        $vanilla = (new VanillaCarbonModel)->newFromBuilder($row)->created_at;
+        $greased = (new GreasedCarbonModel)->newFromBuilder($row)->created_at;
+
+        $this->assertInstanceOf(CarbonImmutable::class, $vanilla);
+        $this->assertSame(get_class($vanilla), get_class($greased));
+    }
+
+    /** A swapped or mocked Date facade (Date::swap(), Date::shouldReceive()) is honored, as in vanilla. */
+    public function test_swapped_date_facade_is_left_alone(): void
+    {
+        $row = ['id' => 1, 'created_at' => '2026-01-02 03:04:05'];
+
+        try {
+            // A factory that marks every date it builds, so we can tell who built it.
+            Date::swap(new class extends DateFactory
+            {
+                public function __call($method, $parameters)
+                {
+                    return parent::__call($method, $parameters)->setMicro(424242);
+                }
+            });
+            $vanilla = (new VanillaCarbonModel)->newFromBuilder($row)->created_at;
+            $greased = (new GreasedCarbonModel)->newFromBuilder($row)->created_at;
+            $this->assertSame(424242, $vanilla->micro);
+            $this->assertSame(get_class($vanilla), get_class($greased));
+            $this->assertSame($vanilla->format('Y-m-d H:i:s.u'), $greased->format('Y-m-d H:i:s.u'));
+
+            // A plain subclass that changes nothing still counts as "not Laravel's": stand aside.
+            Date::swap(new class extends DateFactory {});
+            $this->assertSame(Carbon::class, get_class((new GreasedCarbonModel)->newFromBuilder($row)->created_at));
+        } finally {
+            Date::swap(new DateFactory);
+        }
+
+        $this->assertInstanceOf(GreasedCarbon::class, (new GreasedCarbonModel)->newFromBuilder($row)->created_at);
     }
 
     /** Apps that swapped the date class keep getting exactly what they asked for. */

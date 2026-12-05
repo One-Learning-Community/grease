@@ -18,8 +18,18 @@ All notable changes to `grease` are documented here. The format is based on
   380 to 712 req/s (JIT on), with identical output and no change to the resource. The JSON matches
   Carbon byte for byte. Year 0, years outside 1–9999 and `toISOString(true)` defer to Carbon, and
   `serializeUsing()` and per-instance JSON settings still apply. The trait stands aside when the
-  app has swapped Laravel's date class. It's opt-in because the date's class changes, which
-  exact-class checks and `serialize()`d dates can notice. See the new "Fast Date JSON" page.
+  app has changed how Laravel builds dates, including a swapped or mocked `Date` facade. It's
+  opt-in because the date's class changes, which exact-class checks and `serialize()`d dates can
+  notice. See the new "Fast Date JSON" page.
+  - Only dates stored in the model's own format are sped up. Microsecond columns, Postgres
+    `timestamptz` and `Y-m-d` dates come back as plain Carbon, and reading them costs no more than
+    vanilla.
+  - Livewire looks dates up by their exact class when it stores them in a public property. When
+    Livewire is installed, the trait registers a synthesizer that stores a `GreasedCarbon` exactly as
+    vanilla stores a Carbon. Snapshots and checksums stay byte-identical, and the property comes back
+    as a plain Carbon.
+  - `benchmarks/carbon_ab.php` measures it on its own: `toJSON()` drops from 5.6 µs to 0.25 µs per
+    date, and a 50-row hand-built resource with four dates per row from 1.51 ms to 0.42 ms (Linux, JIT).
 
 ### Changed
 

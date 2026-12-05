@@ -34,7 +34,7 @@ promise.
 | Tier | Speeds up | Enable | Risk | Gain |
 | --- | --- | --- | --- | --- |
 | **[Decimal casts](/guide/decimal-casts)** | `decimal:N` reads — skips the Brick\Math round-trip | `use HasGreasedDecimalCasts;` | None (fires on MySQL/PostgreSQL) | 🔥 — decimal-dense financial models |
-| **[Fast date JSON](/guide/carbon)** | dates in hand-built responses (`'created_at' => $this->created_at` in a `JsonResource`) — about 2× on a date-heavy page | `use HasGreasedCarbon;` | Date attributes are a `GreasedCarbon` subclass; exact-class checks and `serialize()`d dates see it | 🔥🔥 — APIs with hand-built resources |
+| **[Fast date JSON](/guide/carbon)** | dates in hand-built responses (`'created_at' => $this->created_at` in a `JsonResource`) — about 2× on a date-heavy page | `use HasGreasedCarbon;` | Dates stored in the model's format come back as a `GreasedCarbon` subclass; exact-class checks and `serialize()`d dates see it (Livewire is handled for you) | 🔥🔥 — APIs with hand-built resources |
 | **Builder dispatch** | Eloquent builder `__call` verb resolution | `use HasGreasedQueries;` | None | 🔥 — query-construction-heavy paths |
 | **[Acyclic serialization](/guide/acyclic-serialization)** | queueing, saving and deleting models, and `push()` — drops Eloquent's `debug_backtrace` recursion guard, about 1 µs per call (`HasGrease` already handles `toArray()`) | `use HasGreasedAcyclicSerialization;` | You promise no self-referential graphs | 🔥 — queue- and write-heavy code |
 
