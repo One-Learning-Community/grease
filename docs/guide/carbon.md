@@ -35,8 +35,7 @@ public function toArray(Request $request): array
 
 Each date there is a Carbon object. When Laravel turns the response into JSON, Carbon converts
 every date with `toJSON()`, and `toJSON()` goes through Carbon's `isoFormat()`. That's a general
-token parser, and it costs about 5–6 µs per date. A page of 50 rows with four dates each spends
-about 1.2 ms on it, which was about 40% of the whole request in our benchmark app.
+token parser, and it's slow. On a page of dates it can be a large share of the whole response.
 
 `HasGrease` already skips this when the model serializes itself (`toArray()`, `toJson()`, or a
 resource that calls `parent::toArray()`), because it never builds Carbon objects for those dates.
@@ -118,29 +117,15 @@ every read, so a change made at runtime (in a test, say) is respected.
 
 ## What it's worth
 
-First, the cost of each piece on its own. These come from `benchmarks/carbon_ab.php`, on Linux
-with opcache and JIT. The script checks that both sides produce the same output before timing them.
+| Scenario | Δ |
+| --- | :---: |
+| `toJSON()` on one date | **−96%** |
+| a hand-built resource, 50 rows with four dates each | **−72%** |
+| reading a date that isn't sped up (microseconds, `timestamptz`, `Y-m-d`) | no slower |
 
-| What we timed | Vanilla | With the trait |
-| --- | --- | --- |
-| `toJSON()` on one date | 5.6 µs | 0.25 µs |
-| Reading a date stored in the model's format | 1.1 µs | 1.0 µs |
-| Reading a microsecond or `timestamptz` date (not sped up) | 2.2 µs | 2.1 µs |
-| Reading a `Y-m-d` date (not sped up) | 0.93 µs | 0.93 µs |
-| A hand-built resource: 50 rows, four dates each, read and `json_encode`d | 1.51 ms | 0.42 ms |
-
-Then a whole endpoint. We measured a feed in a Chirper app (a separate demo app, not part of this
-repository): 50 chirps per page, each with its author and four
-dates in total. Everything ran on one CPU under FrankenPHP with Octane, driven by `ab` with 4
-concurrent connections. All variants returned identical JSON.
-
-| Endpoint | Vanilla | `HasGrease` | `HasGrease` + `HasGreasedCarbon` |
-| --- | --- | --- | --- |
-| Hand-built `JsonResource`, JIT off | 296 req/s | 321 req/s | 598 req/s |
-| Hand-built `JsonResource`, JIT on | 380 req/s | 408 req/s | 712 req/s |
-
-So a hand-built resource goes from barely helped by `HasGrease` to about twice as fast as
-vanilla, without changing the resource.
+Measured on Linux with opcache and JIT (`benchmarks/carbon_ab.php`, which checks both sides return
+the same output before timing them). The resource row is the one to look at: a date-heavy
+hand-built response gets most of its date cost back, without changing the resource.
 
 For endpoints that already serialize through the model (returning models directly, or a resource
 calling `parent::toArray()`), the trait changes nothing measurable when `HasGrease` is also on the
@@ -152,9 +137,8 @@ goes for a custom `serializeDate()` that calls `toJSON()` or `toISOString()`. On
 ## When to use the helpers instead
 
 The [serialization helpers](/guide/serialization-helpers) get you a little further on the same
-resource. `greaseSerializeDate()` skips building the Carbon object at all, and in the same
-benchmark it reached 755–775 req/s with JIT off. The catch is that you have to change each
-resource and remember to use them.
+resource. `greaseSerializeDate()` skips building the Carbon object at all. The catch is that you
+have to change each resource and remember to use them.
 
 The trait is the "don't make me think about it" option. You add one line to the model, and every
 resource, export and `json_encode()` of a date from that model gets faster.
