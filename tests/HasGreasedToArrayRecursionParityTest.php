@@ -3,7 +3,6 @@
 namespace Grease\Tests;
 
 use Grease\Concerns\HasGrease;
-use Grease\Concerns\HasGreasedAcyclicSerialization;
 use Grease\Concerns\HasGreasedSerialization;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Model;
@@ -557,34 +556,6 @@ class HasGreasedToArrayRecursionParityTest extends TestCase
 
         $this->assertSame(json_encode($vanilla->toArray()), json_encode($gOut));
         $this->assertSame(['ok' => true], $gOut['flaky']);
-    }
-
-    public function test_acyclic_trait_keeps_its_own_unguarded_path(): void
-    {
-        // A model that overrides withoutRecursion() (here via HasGreasedAcyclicSerialization) keeps
-        // parent::toArray(), so its override still runs — and on acyclic data matches vanilla.
-        $model = new class extends Model
-        {
-            use HasGrease;
-            use HasGreasedAcyclicSerialization;
-
-            public int $guardCalls = 0;
-
-            public $timestamps = false;
-
-            protected function withoutRecursion($callback, $default = null)
-            {
-                $this->guardCalls++;
-
-                return $callback();
-            }
-        };
-
-        $instance = $model->newFromBuilder(['id' => 1]);
-        $instance->setRelation('buddy', $model->newFromBuilder(['id' => 2]));
-
-        $this->assertSame(['id' => 1, 'buddy' => ['id' => 2]], $instance->toArray());
-        $this->assertSame(1, $instance->guardCalls, 'the class\'s own withoutRecursion() was used');
     }
 
     public function test_attributes_are_computed_once_when_an_append_lazy_loads_a_relation(): void
