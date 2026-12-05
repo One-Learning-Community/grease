@@ -75,7 +75,8 @@ trait HasGreasedCarbon
 
     /**
      * Livewire dehydrates dates by their exact class, so it needs to be told about
-     * {@see GreasedCarbon}. Registered once per app, and only when Livewire is installed.
+     * {@see GreasedCarbon}. Only when Livewire is installed; registered once per synth registry, and
+     * deferred until the app has booted if Livewire's provider hasn't registered yet.
      */
     public static function bootHasGreasedCarbon(): void
     {

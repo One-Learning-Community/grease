@@ -88,17 +88,19 @@ printf("%-40s %8.0fns %8.0fns %+7.1f%%\n", 'toJSON() on one date', $tv, $tg, ($t
 // 2. asDateTime() per stored shape
 $vm = new CarbonAbVanilla;
 $gm = new CarbonAbGreased;
+// label => [stored value, the class the greased model must return]
 $shapes = [
-    'storage format (fast path)' => '2026-01-02 03:04:05',
-    'microseconds, datetime(6)' => '2026-01-02 03:04:05.123456',
-    'offset, Postgres timestamptz' => '2026-01-02 03:04:05+00',
-    'Y-m-d, DATE column' => '2026-01-02',
-    'numeric timestamp' => '1767323045',
+    'storage format (fast path)' => ['2026-01-02 03:04:05', GreasedCarbon::class],
+    'microseconds, datetime(6)' => ['2026-01-02 03:04:05.123456', Carbon::class],
+    'offset, Postgres timestamptz' => ['2026-01-02 03:04:05+00', Carbon::class],
+    'Y-m-d, DATE column' => ['2026-01-02', Carbon::class],
+    'numeric timestamp' => ['1767323045', Carbon::class],
 ];
-foreach ($shapes as $label => $value) {
+foreach ($shapes as $label => [$value, $expectedClass]) {
     $a = $vm->read($value);
     $b = $gm->read($value);
     $a->format('Y-m-d H:i:s.u e') === $b->format('Y-m-d H:i:s.u e') && $a->toJSON() === $b->toJSON() || $fail("asDateTime $label");
+    get_class($b) === $expectedClass || $fail("asDateTime $label returned ".get_class($b).", expected $expectedClass");
     $tv = $best(fn () => $vm->read($value), $iters);
     $tg = $best(fn () => $gm->read($value), $iters);
     printf("%-40s %8.0fns %8.0fns %+7.1f%%\n", "read: $label", $tv, $tg, ($tg - $tv) / $tv * 100);

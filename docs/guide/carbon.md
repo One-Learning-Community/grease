@@ -144,9 +144,10 @@ vanilla, without changing the resource.
 
 For endpoints that already serialize through the model (returning models directly, or a resource
 calling `parent::toArray()`), the trait changes nothing measurable when `HasGrease` is also on the
-model. `HasGrease` serializes those dates without creating Carbon objects. Without `HasGrease`, or
-with a custom `serializeDate()`, the model's `toArray()` does build the dates, and the trait makes
-their JSON faster there too.
+model. `HasGrease` serializes those dates without creating Carbon objects. Without `HasGrease`, the
+model's `toArray()` does build the dates, and the trait makes their JSON faster there too. The same
+goes for a custom `serializeDate()` that calls `toJSON()` or `toISOString()`. One that uses
+`format()` gains nothing.
 
 ## When to use the helpers instead
 

@@ -2,10 +2,14 @@
 
 namespace Grease\Tests\Livewire;
 
+use Carbon\CarbonImmutable;
+use DateTime;
+use DateTimeImmutable;
 use Grease\Concerns\HasGreasedCarbon;
 use Grease\Livewire\GreasedCarbonSynth;
 use Grease\Support\GreasedCarbon;
 use Grease\Tests\TestCase;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -16,8 +20,10 @@ use Livewire\Livewire;
 use Livewire\LivewireServiceProvider;
 use Livewire\Mechanisms\HandleComponents\Checksum;
 use Livewire\Mechanisms\HandleComponents\HandleComponents;
+use Livewire\Mechanisms\HandleComponents\Synthesizers\CarbonSynth;
 use Livewire\Mechanisms\HandleSynths\HandleSynths;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionClass;
 
 /**
  * A {@see GreasedCarbon} in a Livewire public property must behave exactly like the plain
@@ -72,18 +78,51 @@ class GreasedCarbonLivewireTest extends TestCase
         $this->assertSame($this->body($vanilla->html()), $this->body($greased->html()));
     }
 
-    public function test_the_synth_is_registered_once_per_app(): void
+    public function test_the_synth_is_registered_once_even_across_octane_style_sandboxes(): void
     {
         Livewire::test(GreasedDateHolder::class);
-        (new GreasedDateModelTwo)->newFromBuilder(['id' => 1]);
 
-        $synths = (fn () => $this->synthesizers ?? $this->propertySynthesizers)->call(
-            app(class_exists(HandleSynths::class)
-                ? HandleSynths::class
-                : HandleComponents::class),
-        );
+        // Octane serves each request from a clone of the app that shares Livewire's synth list.
+        // A model class booting inside that clone must not register the synth a second time.
+        $base = Container::getInstance();
+        Container::setInstance(clone $base);
+        try {
+            (new GreasedDateModelTwo)->newFromBuilder(['id' => 1]);
+        } finally {
+            Container::setInstance($base);
+        }
 
-        $this->assertSame(1, count(array_keys($synths, GreasedCarbonSynth::class, true)));
+        $this->assertSame(1, count(array_keys($this->synths(), GreasedCarbonSynth::class, true)));
+    }
+
+    public function test_other_date_types_dehydrate_exactly_as_livewires_own_synth(): void
+    {
+        $ours = (new ReflectionClass(GreasedCarbonSynth::class))->newInstanceWithoutConstructor();
+        $theirs = (new ReflectionClass(CarbonSynth::class))->newInstanceWithoutConstructor();
+
+        $dates = [
+            new Carbon('2026-01-02 03:04:05'),
+            new \Carbon\Carbon('2026-01-02 03:04:05'),
+            new CarbonImmutable('2026-01-02 03:04:05'),
+            new DateTime('2026-01-02 03:04:05'),
+            new DateTimeImmutable('2026-01-02 03:04:05'),
+            new UserCarbonSubclass('2026-01-02 03:04:05'),
+        ];
+
+        foreach ($dates as $date) {
+            $this->assertSame($theirs->dehydrate($date), $ours->dehydrate($date), get_class($date));
+        }
+
+        // And the one it changes: written as the type vanilla writes for the same date.
+        $this->assertSame($theirs->dehydrate(new Carbon('2026-01-02 03:04:05')), $ours->dehydrate(new GreasedCarbon('2026-01-02 03:04:05')));
+    }
+
+    /** @return list<class-string> Livewire's synth list (HandleSynths in Livewire 4, HandleComponents in 3) */
+    private function synths(): array
+    {
+        $registry = app(class_exists(HandleSynths::class) ? HandleSynths::class : HandleComponents::class);
+
+        return (fn () => $this->synthesizers ?? $this->propertySynthesizers)->call($registry);
     }
 
     /** Recompute Livewire's checksum after pinning the per-request-random memo fields. */
@@ -106,6 +145,8 @@ class GreasedCarbonLivewireTest extends TestCase
         return preg_replace('/\s*wire:(id|snapshot|effects|name)="[^"]*"/', '', $html);
     }
 }
+
+class UserCarbonSubclass extends Carbon {}
 
 class VanillaDateModel extends Model
 {
