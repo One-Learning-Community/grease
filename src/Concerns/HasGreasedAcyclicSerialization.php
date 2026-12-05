@@ -33,8 +33,8 @@ use Grease\GreasedModel;
  *
  * **Byte-identical as long as nothing re-enters.** The guard only matters when one of those
  * methods is called on an object while the same call is already running on it: a relation cycle,
- * or an accessor / model event that calls back into the same model (an accessor calling
- * `$this->toArray()`, a `saved` listener calling `push()`). Reaching the same object twice, one
+ * or a model event that calls back in (a `saved` listener calling `push()` on the model being
+ * pushed — vanilla returns early, unguarded it loops). Reaching the same object twice, one
  * visit after another, is fine. Without re-entry the guard is pure overhead, so skipping it
  * returns exactly what vanilla returns — read paths, write paths (SQL + rows) and every
  * composition with HasGrease, in tests/HasGreasedAcyclicSerializationParityTest.php.
@@ -45,8 +45,8 @@ use Grease\GreasedModel;
  * the opt-in: only the application author knows whether the graph can close on itself. Do **not**
  * add this trait to either side of a `chaperone()`/`inverse()` relation, self-referential tree
  * models (adjacency lists with `parent`+`children` eager-loaded), polymorphic graphs that can point
- * back, anywhere relations are wired by hand into a loop, or models whose accessors / events call
- * back into these methods. If only some models in a cycle use it, a model without it still stops
+ * back, anywhere relations are wired by hand into a loop, or models whose events call back into
+ * these methods. If only some models in a cycle use it, a model without it still stops
  * the loop, one level late — so the output quietly differs instead of crashing. When unsure, leave
  * it off — the guard stays, byte-identical and safe.
  *

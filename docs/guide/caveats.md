@@ -127,7 +127,8 @@ This trait drops Eloquent's circular-reference guard from `toArray`/`getQueueabl
   saves about 1 µs per queued model, save, delete or `push()`.
 - **It is byte-identical as long as nothing re-enters.** The guard only matters when one of those
   methods is called on an object while the same call is already running on it. A relation cycle
-  is the usual cause. An accessor or model event that calls back into the same model is another.
+  is the usual cause. A model event that calls back in is another, such as a `saved` listener
+  that calls `push()` on the model being pushed.
   Without re-entry the guard is pure overhead, so removing it returns exactly what vanilla returns.
 - **A cyclic graph is unsupported and will recurse until the stack overflows.** There is no guard
   left to break the loop — that is the entire point of the opt-in. Leave it **off** both sides of a

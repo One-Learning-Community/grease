@@ -16,13 +16,14 @@ use RuntimeException;
 /**
  * {@see HasGreasedAcyclicSerialization} drops Eloquent's circular-reference guard (the
  * `debug_backtrace` in `withoutRecursion()`) for models that promise an acyclic graph. The
- * contract: byte-identical to vanilla for any acyclic graph — across `toArray()` AND
- * `getQueueableRelations()`, the two read-path methods that route through the guard — including
- * the belongsToMany-pivot and deep-nested shapes the conservative leaf-skip would defer.
+ * contract: byte-identical to vanilla whenever nothing re-enters a guarded method on an object it
+ * is already running on — read paths (`toArray()`, `toJson()`, `getQueueableRelations()`), write
+ * paths (`push()`/`save()`/`delete()`/`touch()`, compared by SQL and rows), graphs that reach the
+ * same model twice, and five ways of composing the trait with or without HasGrease.
  *
- * A cyclic graph is the documented, unsupported responsibility of the opt-in (it would recurse
- * until the stack overflows), so it is deliberately NOT exercised here — that would hang.
- * Vanilla is the oracle throughout.
+ * A cyclic graph is the documented, unsupported responsibility of the opt-in. The only cycle here
+ * is in test_every_composition_really_runs_unguarded, which proves the guard is gone using a visit
+ * counter that throws, never a stack overflow. Vanilla is the oracle throughout.
  */
 class HasGreasedAcyclicSerializationParityTest extends TestCase
 {
@@ -118,7 +119,6 @@ class HasGreasedAcyclicSerializationParityTest extends TestCase
     private const COMPOSITIONS = [
         AcycRwTraitOnly::class,
         AcycRwFull::class,
-        AcycRwTraitFirst::class,
         AcycRwTraitOnGreasedParent::class,
         AcycRwGreasedOnTraitParent::class,
         AcycRwPlainChildOfFull::class,
@@ -342,12 +342,6 @@ class AcycRwTraitOnly extends AcycRwBase
 class AcycRwFull extends AcycRwBase
 {
     use HasGrease, HasGreasedAcyclicSerialization;
-}
-
-class AcycRwTraitFirst extends AcycRwBase
-{
-    use HasGrease;
-    use HasGreasedAcyclicSerialization;
 }
 
 class AcycRwGreasedParent extends AcycRwBase

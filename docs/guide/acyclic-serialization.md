@@ -64,13 +64,13 @@ protected function withoutRecursion($callback, $default = null)
 
 One override, the tax gone from all four paths at once.
 
-## Byte-identical — for acyclic data
+## Byte-identical — as long as nothing re-enters
 
 The guard only changes anything when one of the four methods is called on an object **while
-that same call is already running on it**. A relation cycle is the usual way that happens. It
-can also happen if an accessor calls `$this->toArray()`, or a `saved` listener calls
-`$model->push()` on the model being pushed. The guard cuts those short too. Without it, they
-behave differently or loop forever.
+that same call is already running on it**. A relation cycle is the usual way that happens. A
+model event can do it too. For example, a `saved` listener that calls `$model->push()` on the
+model being pushed. Vanilla's guard returns early from that inner `push()`. Without the guard,
+it saves again, which fires `saved` again, and it loops forever.
 
 Reaching the same object twice is fine, as long as each visit finishes before the next one
 starts. That covers a model shared by two relations, or the same model twice in a collection.
@@ -83,8 +83,8 @@ returns. `HasGreasedAcyclicSerializationParityTest` checks that byte for byte ag
 - `toJson()` and `getQueueableRelations()` on graphs that reach the same object more than once.
 - `push()`, `save()`, `delete()` and `touch()`, comparing the SQL and the rows afterwards, with
   and without `$touches`.
-- The trait alone on a plain model, with `HasGrease` in either order, and spread across a parent
-  class and a subclass.
+- The trait alone on a plain model, alongside `HasGrease`, and split across a parent class and a
+  subclass. A further check confirms each of those setups really runs without a guard.
 
 ## The one responsibility you take on
 
@@ -99,12 +99,12 @@ Leave it **off** for:
 - self-referential **tree models** — adjacency lists with `parent` + `children` eager-loaded,
 - **polymorphic** graphs that can point back at an ancestor,
 - anything where you `setRelation()` models into each other by hand,
-- models whose accessors or model events call `toArray()`, `push()` or `touchOwners()` on the
-  same model that's already being handled.
+- models whose model events call `push()` or `touchOwners()` on the same model while it's
+  already being pushed or saved.
 
 If only some models in a cycle use the trait, you may not get a crash. A model without the trait
 still stops the loop, but one level later than vanilla would. So the output quietly differs
-instead, for example a post serialized again inside its own comment.
+instead. For example, a post's comments come out again inside each comment's post.
 
 When unsure, don't add it. The guard stays, byte-identical and safe — you just keep paying for it.
 
