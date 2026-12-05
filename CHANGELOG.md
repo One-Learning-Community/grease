@@ -6,6 +6,33 @@ All notable changes to `grease` are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
+
+### Added
+
+- **`HasGreasedCarbon`, an opt-in trait that makes dates fast in hand-built responses.** A
+  `JsonResource` that lists its fields (`'created_at' => $this->created_at`) never goes through the
+  model's `toArray()`, so `HasGrease` barely helped it. Most of its time went into Carbon's
+  `toJSON()`, which uses `isoFormat()` and costs about 5 µs per date. With the trait, date
+  attributes come back as `Grease\Support\GreasedCarbon`, a subclass of `Illuminate\Support\Carbon`
+  that writes the same JSON string with one `format()` call. In the Chirper benchmark, a
+  hand-built resource for 50 rows with 4 dates each went from 296 to 598 req/s (JIT off) and from
+  380 to 712 req/s (JIT on), with identical output and no change to the resource. The JSON matches
+  Carbon byte for byte. Year 0, years outside 1–9999 and `toISOString(true)` defer to Carbon, and
+  `serializeUsing()` and per-instance JSON settings still apply. The trait stands aside when the
+  app has changed how Laravel builds dates, including a swapped or mocked `Date` facade. It's
+  opt-in because the date's class changes, which exact-class checks and `serialize()`d dates can
+  notice. See the new "Fast Date JSON" page.
+  - Only dates stored in the model's own format are sped up. Microsecond columns, Postgres
+    `timestamptz` and `Y-m-d` dates come back as plain Carbon, and reading them costs no more than
+    vanilla.
+  - Livewire looks dates up by their exact class when it stores them in a public property. When
+    Livewire is installed, the trait registers a synthesizer that stores a `GreasedCarbon` exactly as
+    vanilla stores a Carbon. Snapshots and checksums stay byte-identical, and the property comes back
+    as a plain Carbon.
+  - `benchmarks/carbon_ab.php` measures it on its own: `toJSON()` drops from 5.6 µs to 0.25 µs per
+    date, and a 50-row hand-built resource with four dates per row from 1.51 ms to 0.42 ms (Linux, JIT).
+
 ### Changed
 
 - **The acyclic-serialization docs now match 0.9.3.** On a `HasGrease` model,
@@ -690,7 +717,8 @@ dirty-check.
 - PHP 8.2+
 - Laravel 12 / 13
 
-[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/One-Learning-Community/grease/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/One-Learning-Community/grease/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/One-Learning-Community/grease/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/One-Learning-Community/grease/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/One-Learning-Community/grease/compare/v0.9.0...v0.9.1

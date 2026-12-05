@@ -89,6 +89,7 @@ export default defineConfig({
           items: [
             { text: 'Acyclic Serialization', link: '/guide/acyclic-serialization' },
             { text: 'Decimal Casts', link: '/guide/decimal-casts' },
+            { text: 'Fast Date JSON', link: '/guide/carbon' },
             { text: 'The Event Dispatcher', link: '/guide/events' },
             { text: 'Blade Components', link: '/guide/blade' },
             { text: 'The Config Repository', link: '/guide/config' },

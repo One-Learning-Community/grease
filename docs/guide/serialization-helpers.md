@@ -7,6 +7,10 @@ Carbon parse-and-reformat round-trip on date columns. But that tier only fires
 array by hand, reading attributes one at a time, and so leave the biggest tier
 holstered.
 
+If you'd rather not change each resource, the [fast date JSON trait](/guide/carbon) makes the
+dates in a hand-built resource cheap to serialize without touching it. The helpers below go a bit
+further, because they skip building the Carbon object at all.
+
 Two helpers hand you that tier directly. Both are **byte-identical** to a known
 vanilla expression — the same promise as the rest of the package — so they are always
 safe to drop in. Any model with `HasGrease` (or the `HasGreasedSerialization` trait,
