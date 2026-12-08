@@ -13,11 +13,9 @@ All notable changes to `grease` are documented here. The format is based on
 - **`HasGreasedCarbon`, an opt-in trait that makes dates fast in hand-built responses.** A
   `JsonResource` that lists its fields (`'created_at' => $this->created_at`) never goes through the
   model's `toArray()`, so `HasGrease` barely helped it. Most of its time went into Carbon's
-  `toJSON()`, which uses `isoFormat()` and costs about 5 µs per date. With the trait, date
-  attributes come back as `Grease\Support\GreasedCarbon`, a subclass of `Illuminate\Support\Carbon`
-  that writes the same JSON string with one `format()` call. In the Chirper benchmark, a
-  hand-built resource for 50 rows with 4 dates each went from 296 to 598 req/s (JIT off) and from
-  380 to 712 req/s (JIT on), with identical output and no change to the resource. The JSON matches
+  `toJSON()`, which uses `isoFormat()`. With the trait, date attributes come back as
+  `Grease\Support\GreasedCarbon`, a subclass of `Illuminate\Support\Carbon` that writes the same
+  JSON string with one `format()` call, with no change to the resource. The JSON matches
   Carbon byte for byte. Year 0, years outside 1–9999 and `toISOString(true)` defer to Carbon, and
   `serializeUsing()` and per-instance JSON settings still apply. The trait stands aside when the
   app has changed how Laravel builds dates, including a swapped or mocked `Date` facade. It's
@@ -30,8 +28,8 @@ All notable changes to `grease` are documented here. The format is based on
     Livewire is installed, the trait registers a synthesizer that stores a `GreasedCarbon` exactly as
     vanilla stores a Carbon. Snapshots and checksums stay byte-identical, and the property comes back
     as a plain Carbon.
-  - `benchmarks/carbon_ab.php` measures it on its own: `toJSON()` drops from 5.6 µs to 0.25 µs per
-    date, and a 50-row hand-built resource with four dates per row from 1.51 ms to 0.42 ms (Linux, JIT).
+  - `benchmarks/carbon_ab.php` measures it: `toJSON()` is 96% faster per date, and a 50-row
+    hand-built resource with four dates per row is 72% faster (Linux, JIT).
 
 ### Changed
 
